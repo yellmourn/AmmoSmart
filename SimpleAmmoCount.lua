@@ -1,0 +1,2071 @@
+--[[
+    SimpleAmmoCount
+    Shows the icon of your currently equipped Quiver/Ammo Pouch (or a default
+    quiver icon if you have none equipped) along with a text count of how
+    many Arrows/Bullets you currently have.
+
+    Slash commands:
+        /sac            - toggle the options panel
+        /sac lock       - lock the icon in place
+        /sac unlock     - unlock the icon so it can be dragged
+]]
+
+local ADDON_NAME = "SimpleAmmoCount"
+
+-- Localized text. The files in Locales/ fill ns.L (English first, then the
+-- player's language on top of it). A key missing from every file falls back
+-- to showing the key itself instead of raising an error.
+local _, ns = ...
+ns = ns or {}
+local L = ns.L or {}
+if not getmetatable(L) then
+    setmetatable(L, { __index = function(_, key) return key end })
+end
+
+local clientLocale = (GetLocale and GetLocale()) or "enUS"
+local IS_ENGLISH_LOCALE = (clientLocale == "enUS" or clientLocale == "enGB")
+
+local function Chat(message)
+    DEFAULT_CHAT_FRAME:AddMessage("SimpleAmmoCount: " .. message)
+end
+
+-- Ammo classes only: bail out before creating any frames, events, slash
+-- commands, or DataBroker objects on any other class. Hunters use
+-- arrows/bullets; rogues and warriors keep the same class list.
+-- (If the class can't be determined at all, the addon loads rather than
+-- silently disappearing for an eligible character.)
+local AMMO_CLASSES = { HUNTER = true, ROGUE = true, WARRIOR = true }
+local _, playerClass = UnitClass("player")
+if playerClass and not AMMO_CLASSES[playerClass] then
+    return
+end
+
+-- ---------------------------------------------------------------------
+-- Compatibility layer
+-- WoW: Forever mixes Modern and Classic API, so nothing here assumes a
+-- single API generation. Every Blizzard call that differs between the
+-- two is routed through one of these helpers.
+-- ---------------------------------------------------------------------
+
+local SUPPORTS_BACKDROP_TEMPLATE = (BackdropTemplateMixin ~= nil)
+local unpack = table.unpack or unpack
+
+local function CreateCompatFrame(frameType, name, parent, template)
+    local wantedTemplate = template
+    if SUPPORTS_BACKDROP_TEMPLATE and template then
+        wantedTemplate = template .. ",BackdropTemplate"
+    end
+    -- A named template that isn't registered on this client throws a
+    -- Lua error rather than failing quietly, so fall back to a plain
+    -- frame (no template) rather than risk that on an unfamiliar
+    -- hybrid client.
+    local ok, f = pcall(CreateFrame, frameType, name, parent, wantedTemplate)
+    if ok then return f end
+    return CreateFrame(frameType, name, parent)
+end
+
+-- Widens a button to fit its label (translations can be longer than the
+-- English text), within minWidth..maxWidth. If the label width can't be
+-- measured, the button keeps its current width.
+local function FitButtonWidth(btn, minWidth, maxWidth)
+    local fontString = btn.GetFontString and btn:GetFontString()
+    local textWidth = fontString and fontString.GetStringWidth and tonumber(fontString:GetStringWidth())
+    if textWidth then
+        btn:SetWidth(math.min(maxWidth or 9999, math.max(minWidth, math.ceil(textWidth + 24))))
+    end
+end
+
+local function GetGlobal(name)
+    return _G[name]
+end
+
+local function SetSolidColor(tex, r, g, b, a)
+    if tex.SetColorTexture then
+        tex:SetColorTexture(r, g, b, a or 1)
+    else
+        tex:SetTexture(r, g, b, a or 1)
+    end
+end
+
+local function SafeCall(fn, ...)
+    if not fn then return nil end
+    -- Forward pcall's return values directly through a vararg helper
+    -- rather than round-tripping them through a table: a table's #
+    -- length is undefined once nil values appear among the results
+    -- (which GetItemInfo's 17 return values routinely do), and that
+    -- ambiguity can silently truncate exactly the value we need.
+    local function OnResult(ok, ...)
+        if not ok then return nil end
+        return ...
+    end
+    return OnResult(pcall(fn, ...))
+end
+
+-- ---------------------------------------------------------------------
+-- Defaults / SavedVariables
+-- ---------------------------------------------------------------------
+
+local DEFAULTS = {
+    locked = false,
+    point = { "CENTER", "UIParent", "CENTER", 0, 150 },
+    iconSize = 36,
+    textColor = { r = 1, g = 1, b = 1 },
+    lowAmmoColor = { r = 1, g = 0.2, b = 0.2 },
+    lowAmmoThreshold = 20,
+    lowThrownDurability = 20,
+    useLowAmmoColor = true,
+    minimap = { hide = false, minimapPos = 215 },
+    showOnScreenIcon = true,
+    onlyShowWhenLow = false,
+}
+
+local function CopyDefaults(src, dst)
+    dst = dst or {}
+    for k, v in pairs(src) do
+        if type(v) == "table" then
+            dst[k] = CopyDefaults(v, dst[k])
+        elseif dst[k] == nil then
+            dst[k] = v
+        end
+    end
+    return dst
+end
+
+-- ---------------------------------------------------------------------
+-- Main Frame (the on-screen icon)
+-- ---------------------------------------------------------------------
+
+local frame = CreateFrame("Button", "SimpleAmmoCountFrame", UIParent)
+frame:SetFrameStrata("MEDIUM")
+frame:SetMovable(true)
+frame:RegisterForDrag("LeftButton")
+
+local icon = frame:CreateTexture(nil, "ARTWORK")
+icon:SetAllPoints(frame)
+icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) -- trim default icon border
+frame.icon = icon
+
+-- No decorative border texture: the ornamental "slot" art (e.g.
+-- UI-Quickslot2) is a fixed-proportion asset that doesn't scale
+-- cleanly with a user-adjustable icon size, so it's left out entirely
+-- and only the plain icon is shown.
+
+local countText = frame:CreateFontString(nil, "OVERLAY", "NumberFontNormalLarge")
+countText:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 2, -2)
+frame.countText = countText
+
+-- Status text ("LOW" / "OUT"), shown just above the icon. Its font size
+-- scales with the icon (see ApplyIconSize) and is centered above it.
+local statusText = frame:CreateFontString(nil, "OVERLAY")
+statusText:SetPoint("BOTTOM", frame, "TOP", 0, 2)
+statusText:SetJustifyH("CENTER")
+statusText:Hide()
+frame.statusText = statusText
+
+-- ---------------------------------------------------------------------
+-- Game client detection
+-- The interface (TOC) number from GetBuildInfo() tells the clients apart:
+--   11xxx  Classic Era (and Season of Discovery) - e.g. 11509 for 1.15.9
+--   20xxx  Burning Crusade Classic / Anniversary - e.g. 20506 for 2.5.6
+--   16xxx  WoW: Forever (1.60.x)
+-- Retail-style numbers have six digits (e.g. 110002), so they can't be
+-- confused with Classic Era's five-digit 11xxx. If the number can't be
+-- read, WOW_PROJECT_ID is used as a fallback, and anything unrecognized
+-- is treated like WoW: Forever, which is what the addon was built around.
+--
+-- The one gameplay difference that matters here: on the Classic clients
+-- (Classic Era and Burning Crusade Classic) a Thrown weapon is a stackable
+-- item whose stack count is its ammo (like arrows), while on WoW: Forever
+-- Thrown weapons are not consumed and use durability instead.
+-- ---------------------------------------------------------------------
+
+local CLIENT_ERA, CLIENT_TBC, CLIENT_FOREVER = "ERA", "TBC", "FOREVER"
+
+local function DetectClient()
+    local toc = tonumber((select(4, SafeCall(GetBuildInfo))))
+    if toc then
+        if toc >= 11000 and toc < 12000 then return CLIENT_ERA, toc end
+        if toc >= 20000 and toc < 21000 then return CLIENT_TBC, toc end
+        if toc >= 16000 and toc < 17000 then return CLIENT_FOREVER, toc end
+    end
+    if WOW_PROJECT_ID and WOW_PROJECT_BURNING_CRUSADE_CLASSIC
+        and WOW_PROJECT_ID == WOW_PROJECT_BURNING_CRUSADE_CLASSIC
+        and not (toc and toc >= 21000) then
+        return CLIENT_TBC, toc
+    end
+    if WOW_PROJECT_ID and WOW_PROJECT_CLASSIC and WOW_PROJECT_ID == WOW_PROJECT_CLASSIC
+        and not (toc and toc >= 12000) then
+        return CLIENT_ERA, toc
+    end
+    return CLIENT_FOREVER, toc
+end
+
+local CLIENT, CLIENT_TOC = DetectClient()
+local THROWN_USES_STACK_COUNT = (CLIENT == CLIENT_ERA or CLIENT == CLIENT_TBC)
+
+-- Item info lookups: the C_Item namespace where it exists, otherwise the
+-- classic globals (Classic Era has the globals; some versions lack C_Item).
+-- Return values are the same either way.
+local function ItemInfoInstant(ref)
+    if C_Item and C_Item.GetItemInfoInstant then
+        return SafeCall(C_Item.GetItemInfoInstant, ref)
+    elseif GetItemInfoInstant then
+        return SafeCall(GetItemInfoInstant, ref)
+    end
+end
+
+local function ItemInfoFull(ref)
+    if C_Item and C_Item.GetItemInfo then
+        return SafeCall(C_Item.GetItemInfo, ref)
+    elseif GetItemInfo then
+        return SafeCall(GetItemInfo, ref)
+    end
+end
+
+local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Ammo_Quiver_02"
+
+-- Out-of-ammo replacement icons, keyed by equipped ranged weapon type.
+-- These are hardcoded texture paths rather than resolved via
+-- GetIconFromItemID, since these specific items are very unlikely to be
+-- in a player's bags (unlike the Sharp Arrow default), and the item-info
+-- API this client would otherwise need is unavailable (per /sac debug).
+local ICON_OUT_QUIVER = "Interface\\Icons\\INV_Misc_Quiver_10"       -- Medium Quiver (134410) - Bow/Crossbow
+local ICON_OUT_POUCH  = "Interface\\Icons\\INV_Misc_Ammo_Bullet_01" -- Small Ammo Pouch (133581) - Gun
+local ICON_NO_WEAPON  = "Interface\\Icons\\INV_Crate_07"            -- Waterlogged Toolbox (236994) - no ranged weapon equipped
+
+-- ---------------------------------------------------------------------
+-- Ranged weapon type detection (for choosing the out-of-ammo icon)
+-- Reads the weapon subtype of the item in the Ranged slot (18) from the
+-- item-info API (confirmed via /sac debugranged to report "Bows", "Guns",
+-- "Crossbows"). C_Item.GetItemInfoInstant is tried first since
+-- it works even when the item isn't cached yet, then C_Item.GetItemInfo
+-- (7th return = subtype). The numeric weapon subclassID is checked before
+-- the subtype text so it also works on non-English clients.
+-- ---------------------------------------------------------------------
+
+local scanTooltip = CreateFrame("GameTooltip", "SimpleAmmoCountScanTooltip", nil, "GameTooltipTemplate")
+scanTooltip:SetOwner(UIParent, "ANCHOR_NONE")
+
+-- Crossbow is checked before Bow since "Crossbows" contains "bow" as a
+-- substring.
+local function ClassifyWeaponTypeFromText(text)
+    if not text then return nil end
+    local lower = tostring(text):lower()
+    if lower:find("crossbow") then return "CROSSBOW" end
+    if lower:find("bow") then return "BOW" end
+    if lower:find("rifle") or lower:find("gun") or lower:find("pistol") or lower:find("blunderbuss") or lower:find("cannon") then return "GUN" end
+    return nil
+end
+
+-- Weapon (classID 2) subclass IDs.
+local WEAPON_CLASS_ID = 2
+local THROWN_SUBCLASS_ID = 16
+local WEAPON_SUBCLASS_TYPE = { [2] = "BOW", [3] = "GUN", [18] = "CROSSBOW" }
+
+local function GetRangedWeaponType()
+    local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+    if not rangedSlot then return nil end
+
+    local link = SafeCall(GetInventoryItemLink, "player", rangedSlot)
+    local itemRef = link or SafeCall(GetInventoryItemID, "player", rangedSlot)
+    if not itemRef then return nil end
+
+    do
+        local _, _, subType, _, _, classID, subclassID = ItemInfoInstant(itemRef)
+        if classID == WEAPON_CLASS_ID and WEAPON_SUBCLASS_TYPE[subclassID] then
+            return WEAPON_SUBCLASS_TYPE[subclassID]
+        end
+        local fromSubType = ClassifyWeaponTypeFromText(subType)
+        if fromSubType then return fromSubType end
+    end
+
+    do
+        local _, _, _, _, _, _, subType, _, _, _, _, classID, subclassID = ItemInfoFull(itemRef)
+        if classID == WEAPON_CLASS_ID and WEAPON_SUBCLASS_TYPE[subclassID] then
+            return WEAPON_SUBCLASS_TYPE[subclassID]
+        end
+        local fromSubType = ClassifyWeaponTypeFromText(subType)
+        if fromSubType then return fromSubType end
+    end
+
+    return nil
+end
+
+-- True if the item in the Ranged slot is a Thrown weapon. On WoW: Forever
+-- Thrown weapons have no ammo count (they use durability), and on Classic
+-- Era their stack count is the ammo. This is deliberately separate from
+-- GetRangedWeaponType, which only identifies bow/crossbow/gun.
+local function IsThrownWeaponEquipped()
+    local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+    if not rangedSlot then return false end
+
+    local link = SafeCall(GetInventoryItemLink, "player", rangedSlot)
+    local itemRef = link or SafeCall(GetInventoryItemID, "player", rangedSlot)
+    if not itemRef then return false end
+
+    do
+        local _, _, subType, _, _, classID, subclassID = ItemInfoInstant(itemRef)
+        if classID == WEAPON_CLASS_ID and subclassID == THROWN_SUBCLASS_ID then return true end
+        if subType and tostring(subType):lower():find("thrown") then return true end
+    end
+    do
+        local _, _, _, _, _, _, subType, _, _, _, _, classID, subclassID = ItemInfoFull(itemRef)
+        if classID == WEAPON_CLASS_ID and subclassID == THROWN_SUBCLASS_ID then return true end
+        if subType and tostring(subType):lower():find("thrown") then return true end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------
+-- Generic item -> icon resolution (shared by the custom-icon picker and
+-- the fixed Sharp Arrow icon used for the minimap button / broker
+-- object below). This client exposes none of the classic globals
+-- (confirmed via /sac debug), so the C_Item namespace equivalents are
+-- tried first, then the old globals kept as harmless no-op fallbacks in
+-- case a future patch restores them, then a bag scan as a last resort.
+-- ---------------------------------------------------------------------
+
+local function ExtractItemID(candidate)
+    if type(candidate) == "number" then return candidate end
+    if type(candidate) == "string" then
+        local fromLink = candidate:match("item:(%d+)")
+        if fromLink then return tonumber(fromLink) end
+        return tonumber(candidate)
+    end
+    return nil
+end
+
+local function GetIconFromItemID(candidate)
+    local id = ExtractItemID(candidate)
+    if not id then return nil end
+
+    if C_Item then
+        if C_Item.GetItemIconByID then
+            local icon = SafeCall(C_Item.GetItemIconByID, id)
+            if icon then return icon end
+        end
+        if C_Item.GetItemInfoInstant then
+            local _, _, _, _, icon = SafeCall(C_Item.GetItemInfoInstant, id)
+            if icon then return icon end
+        end
+        if C_Item.GetItemInfo then
+            local _, _, _, _, _, _, _, _, _, texture = SafeCall(C_Item.GetItemInfo, id)
+            if texture then return texture end
+        end
+    end
+
+    local icon = SafeCall(GetItemIcon, id)
+    if icon then return icon end
+
+    local _, _, _, _, instantIcon = SafeCall(GetItemInfoInstant, id)
+    if instantIcon then return instantIcon end
+
+    local _, _, _, _, _, _, _, _, _, texture = SafeCall(GetItemInfo, id)
+    if texture then return texture end
+
+    -- Last resort: scan your bags for a stack of this itemID and read
+    -- the icon straight off that slot, sidestepping the item-info
+    -- functions entirely.
+    for bag = 0, 4 do
+        local numSlots
+        if C_Container and C_Container.GetContainerNumSlots then
+            numSlots = SafeCall(C_Container.GetContainerNumSlots, bag)
+        end
+        if not numSlots then
+            numSlots = SafeCall(GetContainerNumSlots, bag)
+        end
+        numSlots = numSlots or 0
+
+        for slot = 1, numSlots do
+            if C_Container and C_Container.GetContainerItemInfo then
+                local info = SafeCall(C_Container.GetContainerItemInfo, bag, slot)
+                if info and info.itemID == id and info.iconFileID then
+                    return info.iconFileID
+                end
+            end
+            local slotIcon, _, _, _, _, _, _, _, _, slotItemID = SafeCall(GetContainerItemInfo, bag, slot)
+            if slotItemID == id and slotIcon then
+                return slotIcon
+            end
+        end
+    end
+
+    return nil
+end
+
+-- The minimap button and the DataBroker object always show the Sharp
+-- Arrow icon (item 2515), regardless of what the on-screen icon is set
+-- to (auto-detected ammo, or a user-chosen custom icon). Resolved lazily
+-- and cached, since bag contents may not be available at the very first
+-- call.
+local SHARP_ARROW_ITEM_ID = 2515
+local cachedBrokerMinimapIcon = nil
+
+local function GetBrokerMinimapIcon()
+    if cachedBrokerMinimapIcon then return cachedBrokerMinimapIcon end
+    local icon = GetIconFromItemID(SHARP_ARROW_ITEM_ID)
+    if icon then
+        -- Only cache a real result; if the lookup failed (e.g. bags not
+        -- readable yet), return the fallback but retry next time.
+        cachedBrokerMinimapIcon = icon
+        return icon
+    end
+    return DEFAULT_ICON
+end
+
+-- ---------------------------------------------------------------------
+-- DataBroker object (for Titan Panel / Bazooka / ChocolateBar / etc.)
+-- ---------------------------------------------------------------------
+
+local ldb = LibStub and LibStub:GetLibrary("LibDataBroker-1.1", true)
+local dbicon = LibStub and LibStub:GetLibrary("LibDBIcon-1.0", true)
+local brokerObj
+
+local function ToggleOptions() end -- forward declaration, defined later
+
+if ldb then
+    brokerObj = ldb:NewDataObject(ADDON_NAME, {
+        type = "data source",
+        text = "SimpleAmmoCount",
+        icon = GetBrokerMinimapIcon(),
+        OnClick = function()
+            ToggleOptions()
+        end,
+        OnTooltipShow = function(tooltip)
+            tooltip:AddLine("SimpleAmmoCount")
+            tooltip:AddLine(L.TOOLTIP_OPEN_OPTIONS)
+        end,
+    })
+end
+
+-- ---------------------------------------------------------------------
+-- Core update logic
+-- ---------------------------------------------------------------------
+
+local ammoSlotAvailable = nil
+local ammoSlotID = nil
+
+local function GetAmmoSlot()
+    if ammoSlotAvailable == false then return nil end
+    if ammoSlotID then return ammoSlotID end
+
+    local slotID = SafeCall(GetInventorySlotInfo, "AmmoSlot")
+    if slotID then
+        ammoSlotID = slotID
+        ammoSlotAvailable = true
+        return slotID
+    end
+    ammoSlotAvailable = false
+    return nil
+end
+
+local function GetAmmoTextureAndCount(slotID)
+    local texture, count
+
+    local itemID = SafeCall(GetInventoryItemID, "player", slotID)
+    if itemID then
+        texture = SafeCall(GetInventoryItemTexture, "player", slotID)
+    end
+
+    if C_Item and C_Item.GetItemCount then
+        count = SafeCall(C_Item.GetItemCount, itemID)
+    end
+    if not count then
+        count = SafeCall(GetInventoryItemCount, "player", slotID)
+    end
+
+    return texture, count or 0
+end
+
+-- State for the "only show when low or out" option. ApplyOnScreenIconVisibility
+-- is defined further down (it needs the frame); it is declared here so
+-- UpdateAmmoDisplay can call it.
+local ApplyOnScreenIconVisibility
+local ammoNeedsAttention = false -- true when ammo is at/below the threshold or empty
+local optionsPanelOpen = false   -- icon stays visible while options are open so it can be positioned
+
+local function UpdateAmmoDisplay()
+    local db = SimpleAmmoCountDB
+
+    -- Thrown weapon equipped (WoW: Forever; on the Classic clients Thrown weapons
+    -- are counted like ammo further down): thrown weapons use their durability as their
+    -- "ammo", so show the weapon's own icon with its current durability
+    -- (just the current number, e.g. 175 for 175/200) in the same font and
+    -- colors as the ammo count. LOW/OUT follow the thrown durability
+    -- threshold instead of the ammo threshold.
+    if IsThrownWeaponEquipped() and not THROWN_USES_STACK_COUNT then
+        local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+        local weaponTexture = rangedSlot and SafeCall(GetInventoryItemTexture, "player", rangedSlot)
+        icon:SetTexture(weaponTexture or DEFAULT_ICON)
+
+        local durability = rangedSlot and SafeCall(GetInventoryItemDurability, rangedSlot)
+        local brokerText = L.BROKER_THROWN -- fallback when no durability reading is available
+        if type(durability) == "number" then
+            durability = math.floor(durability + 0.5)
+            local isOut = durability <= 0
+            local threshold = db.lowThrownDurability or 20
+            local isLow = (not isOut) and db.useLowAmmoColor and durability <= threshold
+            ammoNeedsAttention = isOut or durability <= threshold
+
+            countText:SetText(tostring(durability))
+            brokerText = tostring(durability)
+            local color = db.textColor
+            if isLow or isOut then
+                color = db.lowAmmoColor
+            end
+            countText:SetTextColor(color.r, color.g, color.b, 1)
+
+            if isOut then
+                statusText:SetText(L.STATUS_OUT)
+                statusText:SetTextColor(db.lowAmmoColor.r, db.lowAmmoColor.g, db.lowAmmoColor.b, 1)
+                statusText:Show()
+            elseif isLow then
+                statusText:SetText(L.STATUS_LOW)
+                statusText:SetTextColor(db.lowAmmoColor.r, db.lowAmmoColor.g, db.lowAmmoColor.b, 1)
+                statusText:Show()
+            else
+                statusText:Hide()
+            end
+        else
+            -- No durability reading available for this item.
+            ammoNeedsAttention = false
+            countText:SetText("")
+            statusText:Hide()
+        end
+        ApplyOnScreenIconVisibility()
+
+        if brokerObj then
+            brokerObj.icon = GetBrokerMinimapIcon()
+            brokerObj.text = brokerText
+        end
+        return
+    end
+
+    local slotID = GetAmmoSlot()
+
+    -- Classic clients: a Thrown weapon's stack count is its ammo, read from the
+    -- Ranged slot instead of the Ammo slot.
+    local thrownStack = false
+    if THROWN_USES_STACK_COUNT and IsThrownWeaponEquipped() then
+        local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+        if rangedSlot then
+            slotID = rangedSlot
+            thrownStack = true
+        end
+    end
+
+    local texture
+    local count = 0
+
+    if slotID then
+        texture, count = GetAmmoTextureAndCount(slotID)
+    end
+
+    -- "Out" covers every way of having nothing to shoot/throw: no ammo
+    -- slot support, nothing equipped in it, or a stack that's hit zero -
+    -- GetAmmoTextureAndCount already collapses all of those to count=0.
+    local isOut = count <= 0
+    local isLow = (not isOut) and db.useLowAmmoColor and count <= db.lowAmmoThreshold
+
+    -- Drives the "only show when low or out" option. This uses the
+    -- threshold alone, so it works even if the low-ammo text color is off.
+    ammoNeedsAttention = isOut or count <= db.lowAmmoThreshold
+    ApplyOnScreenIconVisibility()
+
+    -- A user-chosen custom icon normally overrides the auto-detected
+    -- one, but the out-of-ammo replacement icon (which depends on the
+    -- equipped ranged weapon type) takes priority over both, since its
+    -- whole purpose is to surface that status rather than be masked by
+    -- an unrelated custom choice.
+    local displayTexture
+    if isOut then
+        local weaponType = GetRangedWeaponType()
+        if weaponType == "BOW" or weaponType == "CROSSBOW" then
+            displayTexture = ICON_OUT_QUIVER
+        elseif weaponType == "GUN" then
+            displayTexture = ICON_OUT_POUCH
+        else
+            -- No ranged weapon equipped at all: show the placeholder
+            -- crate. (Thrown weapons are not tracked by this addon.)
+            local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+            local rangedItemID = rangedSlot and SafeCall(GetInventoryItemID, "player", rangedSlot)
+            if not rangedItemID then
+                displayTexture = ICON_NO_WEAPON
+            end
+        end
+    end
+    if thrownStack and not isOut then
+        displayTexture = texture -- show the equipped thrown weapon itself
+    end
+    displayTexture = displayTexture or db.customIcon or texture or DEFAULT_ICON
+    icon:SetTexture(displayTexture)
+
+    local countStr
+    if not slotID then
+        countStr = "-"
+    else
+        countStr = tostring(count)
+    end
+    countText:SetText(countStr)
+
+    local color = db.textColor
+    if isLow or isOut then
+        color = db.lowAmmoColor
+    end
+    countText:SetTextColor(color.r, color.g, color.b, 1)
+
+    if isOut then
+        statusText:SetText(L.STATUS_OUT)
+        statusText:SetTextColor(db.lowAmmoColor.r, db.lowAmmoColor.g, db.lowAmmoColor.b, 1)
+        statusText:Show()
+    elseif isLow then
+        statusText:SetText(L.STATUS_LOW)
+        statusText:SetTextColor(db.lowAmmoColor.r, db.lowAmmoColor.g, db.lowAmmoColor.b, 1)
+        statusText:Show()
+    else
+        statusText:Hide()
+    end
+
+    -- Broker/minimap icon is always the Sharp Arrow icon and does not
+    -- follow the on-screen icon (auto-detected or custom); only the
+    -- text (ammo count) is dynamic.
+    if brokerObj then
+        brokerObj.icon = GetBrokerMinimapIcon()
+        brokerObj.text = countStr
+    end
+end
+
+-- ---------------------------------------------------------------------
+-- Ammo picker: left-click the on-screen icon to list the ammo in your
+-- bags that works with your equipped ranged weapon, and click one to
+-- equip it.
+--   Bow / Crossbow equipped      -> Arrows only
+--   Gun equipped                 -> Bullets only
+--   Anything else (no ranged weapon, thrown, unknown) -> nothing to pick
+-- ---------------------------------------------------------------------
+
+local frameDragged = false -- set while dragging so the drag's mouse-up doesn't open the picker
+
+local PROJECTILE_CLASS_ID = 6
+local PICKER_KIND_BY_PROJECTILE_SUBCLASS = { [2] = "ARROW", [3] = "BULLET" }
+local PICKER_MAX_ROWS = 12
+local PICKER_ROW_HEIGHT = 24
+
+local function ClassifyPickerKindFromText(text)
+    if not text then return nil end
+    local lower = tostring(text):lower()
+    if lower:find("arrow") then return "ARROW" end
+    if lower:find("bullet") then return "BULLET" end
+    if lower:find("thrown") then return "THROWN" end
+    return nil
+end
+
+local pickerKindCache = {} -- itemID -> kind (only positive results are cached)
+
+-- Returns "ARROW", "BULLET", "THROWN", or nil if the item isn't one of those.
+local function GetPickerKind(itemID)
+    if pickerKindCache[itemID] then return pickerKindCache[itemID] end
+
+    local kind
+    do
+        local _, _, subType, _, _, classID, subclassID = ItemInfoInstant(itemID)
+        if classID == PROJECTILE_CLASS_ID and PICKER_KIND_BY_PROJECTILE_SUBCLASS[subclassID] then
+            kind = PICKER_KIND_BY_PROJECTILE_SUBCLASS[subclassID]
+        elseif classID == WEAPON_CLASS_ID and subclassID == THROWN_SUBCLASS_ID then
+            kind = "THROWN"
+        elseif classID == nil or classID == PROJECTILE_CLASS_ID then
+            kind = ClassifyPickerKindFromText(subType)
+        end
+    end
+    if not kind then
+        local _, _, _, _, _, _, subType, _, _, _, _, classID, subclassID = ItemInfoFull(itemID)
+        if classID == PROJECTILE_CLASS_ID and PICKER_KIND_BY_PROJECTILE_SUBCLASS[subclassID] then
+            kind = PICKER_KIND_BY_PROJECTILE_SUBCLASS[subclassID]
+        elseif classID == WEAPON_CLASS_ID and subclassID == THROWN_SUBCLASS_ID then
+            kind = "THROWN"
+        elseif classID == nil or classID == PROJECTILE_CLASS_ID then
+            kind = ClassifyPickerKindFromText(subType)
+        end
+    end
+
+    if kind then pickerKindCache[itemID] = kind end
+    return kind
+end
+
+-- Which kinds of item suit the currently equipped ranged weapon.
+--   Bow / Crossbow  -> Arrows        Gun -> Bullets
+--   Classic clients, no bow/crossbow/gun (none or Thrown) -> Thrown weapons
+local function GetWantedPickerKinds()
+    local weaponType = GetRangedWeaponType()
+    if weaponType == "BOW" or weaponType == "CROSSBOW" then
+        return { ARROW = true }
+    elseif weaponType == "GUN" then
+        return { BULLET = true }
+    end
+    -- No bow/crossbow/gun equipped. On the Classic clients that means no
+    -- ranged weapon or a Thrown weapon, and Thrown weapons are the "ammo" there,
+    -- so offer those. On WoW: Forever Thrown weapons aren't ammo, so
+    -- there's nothing to pick.
+    if THROWN_USES_STACK_COUNT then
+        return { THROWN = true }
+    end
+    return {}
+end
+
+-- Reads one bag slot: itemID, stack count, hyperlink, icon (all may be nil).
+local function ReadBagSlot(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = SafeCall(C_Container.GetContainerItemInfo, bag, slot)
+        if type(info) == "table" and info.itemID then
+            return info.itemID, info.stackCount or 1, info.hyperlink, info.iconFileID
+        end
+    end
+    local icon, count, _, _, _, _, link, _, _, itemID = SafeCall(GetContainerItemInfo, bag, slot)
+    if itemID then
+        return itemID, count or 1, link, icon
+    end
+    return nil
+end
+
+local function GetBagSlotCount(bag)
+    local n
+    if C_Container and C_Container.GetContainerNumSlots then
+        n = SafeCall(C_Container.GetContainerNumSlots, bag)
+    end
+    if not n then
+        n = SafeCall(GetContainerNumSlots, bag)
+    end
+    return n or 0
+end
+
+local function GetItemDisplayName(itemID, link)
+    if link then
+        local fromLink = link:match("%[(.-)%]")
+        if fromLink then return fromLink end
+    end
+    if C_Item and C_Item.GetItemNameByID then
+        local name = SafeCall(C_Item.GetItemNameByID, itemID)
+        if name then return name end
+    end
+    return "Item " .. tostring(itemID)
+end
+
+-- Scans the bags and returns a list of { itemID, name, count, icon, bag,
+-- slot, kind } (one per distinct item, stacks summed), sorted by name.
+local function CollectPickerEntries(wanted)
+    local byID, list = {}, {}
+    for bag = 0, 5 do
+        for slot = 1, GetBagSlotCount(bag) do
+            local itemID, count, link, icon = ReadBagSlot(bag, slot)
+            if itemID then
+                local entry = byID[itemID]
+                if entry then
+                    entry.count = entry.count + count
+                else
+                    local kind = GetPickerKind(itemID)
+                    if kind and wanted[kind] then
+                        entry = {
+                            itemID = itemID,
+                            name = GetItemDisplayName(itemID, link),
+                            count = count,
+                            icon = icon or GetIconFromItemID(itemID),
+                            bag = bag,
+                            slot = slot,
+                            kind = kind,
+                        }
+                        byID[itemID] = entry
+                        list[#list + 1] = entry
+                    end
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+local ammoMenu = CreateFrame("Frame", "SimpleAmmoCountAmmoMenu", UIParent)
+ammoMenu:SetFrameStrata("DIALOG")
+ammoMenu:SetWidth(230)
+ammoMenu:SetHeight(60)
+ammoMenu:EnableMouse(true)
+ammoMenu:Hide()
+
+local ammoMenuBG = ammoMenu:CreateTexture(nil, "BACKGROUND")
+ammoMenuBG:SetAllPoints(ammoMenu)
+SetSolidColor(ammoMenuBG, 0.05, 0.05, 0.08, 0.92)
+
+local ammoMenuTitle = ammoMenu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+ammoMenuTitle:SetPoint("TOPLEFT", 10, -8)
+
+local ammoMenuEmpty = ammoMenu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+ammoMenuEmpty:SetPoint("TOPLEFT", 10, -30)
+ammoMenuEmpty:SetWidth(210)
+ammoMenuEmpty:SetJustifyH("LEFT")
+
+local ammoMenuMore = ammoMenu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+ammoMenuMore:SetJustifyH("LEFT")
+
+local ammoMenuRows = {}
+
+local function HideAmmoMenu()
+    ammoMenu:Hide()
+end
+
+local function EquipPickerEntry(entry)
+    if SafeCall(InCombatLockdown) then
+        Chat(L.MSG_NO_AMMO_COMBAT)
+        return
+    end
+    -- UseContainerItem would sell/bank the item if one of these is open.
+    if (MerchantFrame and MerchantFrame:IsShown()) or (BankFrame and BankFrame:IsShown()) then
+        Chat(L.MSG_CLOSE_VENDOR)
+        return
+    end
+    -- Bags may have shifted since the list was built; make sure the slot
+    -- still holds the item we're about to use.
+    local currentID = ReadBagSlot(entry.bag, entry.slot)
+    if currentID ~= entry.itemID then
+        Chat(L.MSG_BAGS_CHANGED)
+        return
+    end
+    if C_Container and C_Container.UseContainerItem then
+        SafeCall(C_Container.UseContainerItem, entry.bag, entry.slot)
+    elseif UseContainerItem then
+        SafeCall(UseContainerItem, entry.bag, entry.slot)
+    end
+end
+
+local function GetPickerRow(index)
+    local row = ammoMenuRows[index]
+    if row then return row end
+
+    row = CreateFrame("Button", nil, ammoMenu)
+    row:SetHeight(PICKER_ROW_HEIGHT)
+    row:SetWidth(218)
+    row:SetPoint("TOPLEFT", ammoMenu, "TOPLEFT", 6, -28 - (index - 1) * PICKER_ROW_HEIGHT)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+
+    row.iconTex = row:CreateTexture(nil, "ARTWORK")
+    row.iconTex:SetWidth(20)
+    row.iconTex:SetHeight(20)
+    row.iconTex:SetPoint("LEFT", 2, 0)
+    row.iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    row.countFS = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.countFS:SetPoint("RIGHT", -4, 0)
+
+    row.nameFS = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.nameFS:SetPoint("LEFT", row.iconTex, "RIGHT", 6, 0)
+    row.nameFS:SetPoint("RIGHT", row.countFS, "LEFT", -6, 0)
+    row.nameFS:SetJustifyH("LEFT")
+
+    row:SetScript("OnClick", function(self)
+        if self.entry then
+            EquipPickerEntry(self.entry)
+        end
+        HideAmmoMenu()
+    end)
+
+    ammoMenuRows[index] = row
+    return row
+end
+
+local function RefreshAmmoMenu()
+    local wanted = GetWantedPickerKinds()
+
+    ammoMenuTitle:SetText(L.PICKER_TITLE)
+
+    local entries = CollectPickerEntries(wanted)
+    local shown = math.min(#entries, PICKER_MAX_ROWS)
+
+    for i = 1, shown do
+        local entry = entries[i]
+        local row = GetPickerRow(i)
+        row.entry = entry
+        row.iconTex:SetTexture(entry.icon)
+        row.nameFS:SetText(entry.name)
+        row.countFS:SetText(tostring(entry.count))
+        row:Show()
+    end
+    for i = shown + 1, #ammoMenuRows do
+        ammoMenuRows[i].entry = nil
+        ammoMenuRows[i]:Hide()
+    end
+
+    ammoMenuEmpty:SetText("")
+    ammoMenuMore:SetText("")
+    local height
+    if #entries == 0 then
+        if next(wanted) then
+            if wanted.THROWN then
+                ammoMenuEmpty:SetText(L.PICKER_EMPTY_THROWN)
+            else
+                ammoMenuEmpty:SetText(L.PICKER_EMPTY_NONE)
+            end
+        else
+            ammoMenuEmpty:SetText(L.PICKER_EQUIP_WEAPON)
+        end
+        -- Translated messages can wrap onto more lines than the English
+        -- text, so size the empty-state menu to fit what was written.
+        local textHeight = ammoMenuEmpty.GetStringHeight and ammoMenuEmpty:GetStringHeight()
+        height = math.max(70, (tonumber(textHeight) or 0) + 42)
+    else
+        height = 34 + shown * PICKER_ROW_HEIGHT
+        if #entries > shown then
+            ammoMenuMore:SetPoint("TOPLEFT", ammoMenu, "TOPLEFT", 10, -(height - 2))
+            ammoMenuMore:SetText(string.format(L.PICKER_MORE, #entries - shown))
+            height = height + 16
+        end
+    end
+    ammoMenu:SetHeight(height)
+end
+
+local function ShowAmmoMenu()
+    RefreshAmmoMenu()
+
+    -- Open below the icon, or above it if the icon is in the lower half
+    -- of the screen.
+    ammoMenu:ClearAllPoints()
+    local _, centerY = frame:GetCenter()
+    local screenHeight = UIParent:GetHeight()
+    if centerY and screenHeight and centerY < screenHeight / 2 then
+        ammoMenu:SetPoint("BOTTOM", frame, "TOP", 0, 22)
+    else
+        ammoMenu:SetPoint("TOP", frame, "BOTTOM", 0, -4)
+    end
+    ammoMenu:Show()
+end
+
+local function ToggleAmmoMenu()
+    if ammoMenu:IsShown() then
+        HideAmmoMenu()
+    else
+        ShowAmmoMenu()
+    end
+end
+
+local function RefreshAmmoMenuIfShown()
+    if ammoMenu:IsShown() then
+        RefreshAmmoMenu()
+    end
+end
+
+if UISpecialFrames then
+    table.insert(UISpecialFrames, "SimpleAmmoCountAmmoMenu") -- Escape closes it
+end
+
+-- ---------------------------------------------------------------------
+-- Position / Lock / Size handling
+-- ---------------------------------------------------------------------
+
+local function ApplyPosition()
+    local db = SimpleAmmoCountDB
+    frame:ClearAllPoints()
+    frame:SetPoint(unpack(db.point))
+end
+
+local function ApplyIconSize()
+    local size = SimpleAmmoCountDB.iconSize or 36
+    frame:SetWidth(size)
+    frame:SetHeight(size)
+
+    -- Status text scales with the icon. Its box is a little wider than the
+    -- icon (centered on it) so longer translated words never get cut off.
+    local fontSize = math.max(8, math.floor(size * 0.32))
+    -- STANDARD_TEXT_FONT is the client's own text font, so Cyrillic and
+    -- Chinese/Korean status words render (the Latin-only FRIZQT__ font
+    -- has no glyphs for them). On English clients it is the same font.
+    statusText:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.ttf", fontSize, "OUTLINE")
+    statusText:SetWidth(math.floor(size * 1.6))
+end
+
+local function ApplyLockState()
+    local db = SimpleAmmoCountDB
+    -- Mouse stays enabled either way so right-click-for-options keeps
+    -- working; only dragging is gated by the lock.
+    frame:EnableMouse(true)
+    if db.locked then
+        frame:SetScript("OnDragStart", nil)
+        frame:SetScript("OnDragStop", nil)
+    else
+        frame:SetScript("OnDragStart", function(self)
+            frameDragged = true
+            HideAmmoMenu()
+            self:StartMoving()
+        end)
+        frame:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            local p, _, rp, x, y = self:GetPoint()
+            SimpleAmmoCountDB.point = { p, "UIParent", rp, x, y }
+        end)
+    end
+end
+
+local function SetLocked(state)
+    SimpleAmmoCountDB.locked = state
+    ApplyLockState()
+end
+
+function ApplyOnScreenIconVisibility()
+    local db = SimpleAmmoCountDB
+    local show = db.showOnScreenIcon ~= false
+    if show and db.onlyShowWhenLow and not ammoNeedsAttention and not optionsPanelOpen then
+        show = false
+    end
+    frame:SetShown(show)
+end
+
+-- ---------------------------------------------------------------------
+-- Shared UI helpers
+-- ---------------------------------------------------------------------
+
+local function MakeColorSwatch(parent, labelText, anchorFrame, anchorPoint, xOff, yOff, getColor, setColor)
+    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    label:SetPoint("TOPLEFT", anchorFrame, anchorPoint, xOff, yOff)
+    label:SetText(labelText)
+
+    local swatch = CreateFrame("Button", nil, parent)
+    swatch:SetWidth(20)
+    swatch:SetHeight(20)
+    swatch:SetPoint("LEFT", label, "RIGHT", 10, 0)
+
+    local swatchBG = swatch:CreateTexture(nil, "BACKGROUND")
+    swatchBG:SetAllPoints(swatch)
+    SetSolidColor(swatchBG, 1, 1, 1, 1)
+
+    local tex = swatch:CreateTexture(nil, "OVERLAY")
+    tex:SetAllPoints(swatch)
+
+    local function RefreshSwatch()
+        local c = getColor()
+        SetSolidColor(tex, c.r, c.g, c.b, 1)
+    end
+    RefreshSwatch()
+
+    swatch:SetScript("OnClick", function()
+        local c = getColor()
+
+        local function OnChanged()
+            local r, g, b = ColorPickerFrame:GetColorRGB()
+            setColor(r, g, b)
+            RefreshSwatch()
+            UpdateAmmoDisplay()
+        end
+
+        local function OnCancel(prevValues)
+            if prevValues then
+                setColor(prevValues.r, prevValues.g, prevValues.b)
+                RefreshSwatch()
+                UpdateAmmoDisplay()
+            end
+        end
+
+        if ColorPickerFrame.SetupColorPickerAndShow then
+            ColorPickerFrame:SetupColorPickerAndShow({
+                r = c.r, g = c.g, b = c.b,
+                hasOpacity = false,
+                swatchFunc = OnChanged,
+                cancelFunc = OnCancel,
+            })
+        else
+            ColorPickerFrame.func = OnChanged
+            ColorPickerFrame.cancelFunc = OnCancel
+            ColorPickerFrame.hasOpacity = false
+            ColorPickerFrame.previousValues = { r = c.r, g = c.g, b = c.b }
+            if ColorPickerFrame.SetColorRGB then
+                ColorPickerFrame:SetColorRGB(c.r, c.g, c.b)
+            end
+            if ShowUIPanel then
+                ShowUIPanel(ColorPickerFrame)
+            else
+                ColorPickerFrame:Show()
+            end
+        end
+    end)
+
+    return label, swatch
+end
+
+-- ---------------------------------------------------------------------
+-- Icon picker popup (built from the game's own macro icon list)
+-- ---------------------------------------------------------------------
+
+local ICON_COLS = 8
+local ICON_ROWS = 5
+local ICONS_PER_PAGE = ICON_COLS * ICON_ROWS
+
+-- Built entirely from plain frames/textures (no named template) so it
+-- doesn't depend on any particular template being registered on this
+-- hybrid client.
+local iconPicker = CreateFrame("Frame", "SimpleAmmoCountIconPicker", UIParent)
+iconPicker:SetWidth(360)
+iconPicker:SetHeight(300)
+iconPicker:SetPoint("CENTER")
+iconPicker:SetFrameStrata("DIALOG")
+iconPicker:SetMovable(true)
+iconPicker:EnableMouse(true)
+iconPicker:RegisterForDrag("LeftButton")
+iconPicker:SetScript("OnDragStart", iconPicker.StartMoving)
+iconPicker:SetScript("OnDragStop", iconPicker.StopMovingOrSizing)
+iconPicker:Hide()
+
+local iconPickerBG = iconPicker:CreateTexture(nil, "BACKGROUND")
+iconPickerBG:SetAllPoints(iconPicker)
+SetSolidColor(iconPickerBG, 0, 0, 0, 0.85)
+
+local iconPickerTitle = iconPicker:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+iconPickerTitle:SetPoint("TOP", 0, -12)
+iconPickerTitle:SetText(L.ICON_PICKER_TITLE)
+
+local iconPickerClose = CreateFrame("Button", nil, iconPicker, "UIPanelCloseButton")
+iconPickerClose:SetPoint("TOPRIGHT", -5, -5)
+
+iconPicker.buttons = {}
+local iconPickerPage = 1
+
+for i = 1, ICONS_PER_PAGE do
+    local row = math.floor((i - 1) / ICON_COLS)
+    local col = (i - 1) % ICON_COLS
+    local btn = CreateFrame("Button", nil, iconPicker)
+    btn:SetWidth(32)
+    btn:SetHeight(32)
+    btn:SetPoint("TOPLEFT", 16 + col * 40, -36 - row * 40)
+
+    local tex = btn:CreateTexture(nil, "ARTWORK")
+    tex:SetAllPoints(btn)
+    btn.icon = tex
+
+    btn:SetScript("OnClick", function(self)
+        if self.texturePath then
+            SimpleAmmoCountDB.customIcon = self.texturePath
+            UpdateAmmoDisplay()
+            if iconPicker.RefreshPreview then
+                iconPicker.RefreshPreview()
+            end
+            iconPicker:Hide()
+        end
+    end)
+
+    iconPicker.buttons[i] = btn
+end
+
+-- Bag icons are used as a fallback source if the macro-icon API turns
+-- out to be unavailable on this client too (per /sac debug findings).
+local function CollectBagIcons()
+    local icons, seen = {}, {}
+    for bag = 0, 4 do
+        local numSlots
+        if C_Container and C_Container.GetContainerNumSlots then
+            numSlots = SafeCall(C_Container.GetContainerNumSlots, bag)
+        end
+        if not numSlots then
+            numSlots = SafeCall(GetContainerNumSlots, bag)
+        end
+        numSlots = numSlots or 0
+
+        for slot = 1, numSlots do
+            local icon, itemID
+            if C_Container and C_Container.GetContainerItemInfo then
+                local info = SafeCall(C_Container.GetContainerItemInfo, bag, slot)
+                if info then
+                    icon, itemID = info.iconFileID, info.itemID
+                end
+            end
+            if not icon then
+                local slotIcon, _, _, _, _, _, _, _, _, slotItemID = SafeCall(GetContainerItemInfo, bag, slot)
+                icon, itemID = slotIcon, slotItemID
+            end
+            if icon and itemID and not seen[itemID] then
+                seen[itemID] = true
+                table.insert(icons, icon)
+            end
+        end
+    end
+    return icons
+end
+
+local function GetMacroIconCount()
+    if C_Macro and C_Macro.GetNumMacroIcons then
+        local n = SafeCall(C_Macro.GetNumMacroIcons)
+        if n and n > 0 then return n end
+    end
+    return SafeCall(GetNumMacroIcons) or 0
+end
+
+local function GetMacroIconTexture(idx)
+    if C_Macro and C_Macro.GetMacroIconInfo then
+        local tex = SafeCall(C_Macro.GetMacroIconInfo, idx)
+        if tex then return tex end
+    end
+    return SafeCall(GetMacroIconInfo, idx)
+end
+
+local function RefreshIconPickerPage()
+    local totalIcons = GetMacroIconCount()
+    local sourceIsBags = false
+    local bagIcons
+
+    if totalIcons == 0 then
+        bagIcons = CollectBagIcons()
+        totalIcons = #bagIcons
+        sourceIsBags = true
+    end
+
+    local totalPages = math.max(1, math.ceil(totalIcons / ICONS_PER_PAGE))
+    if iconPickerPage > totalPages then iconPickerPage = totalPages end
+    if iconPickerPage < 1 then iconPickerPage = 1 end
+
+    local startIdx = (iconPickerPage - 1) * ICONS_PER_PAGE + 1
+    for i = 1, ICONS_PER_PAGE do
+        local btn = iconPicker.buttons[i]
+        local idx = startIdx + i - 1
+        if idx <= totalIcons then
+            local texture = sourceIsBags and bagIcons[idx] or GetMacroIconTexture(idx)
+            btn.icon:SetTexture(texture)
+            btn.texturePath = texture
+            btn:Show()
+        else
+            btn:Hide()
+        end
+    end
+    iconPicker.pageText:SetText(string.format(L.ICON_PICKER_PAGE, iconPickerPage, totalPages) .. (sourceIsBags and L.ICON_PICKER_FROM_BAGS or ""))
+end
+
+local prevPageBtn = CreateFrame("Button", nil, iconPicker, "UIPanelButtonTemplate")
+prevPageBtn:SetWidth(70)
+prevPageBtn:SetHeight(22)
+prevPageBtn:SetPoint("BOTTOMLEFT", 16, 12)
+prevPageBtn:SetText(L.BTN_PREV)
+FitButtonWidth(prevPageBtn, 70, 110)
+prevPageBtn:SetScript("OnClick", function()
+    iconPickerPage = iconPickerPage - 1
+    RefreshIconPickerPage()
+end)
+
+local nextPageBtn = CreateFrame("Button", nil, iconPicker, "UIPanelButtonTemplate")
+nextPageBtn:SetWidth(70)
+nextPageBtn:SetHeight(22)
+nextPageBtn:SetPoint("LEFT", prevPageBtn, "RIGHT", 8, 0)
+nextPageBtn:SetText(L.BTN_NEXT)
+FitButtonWidth(nextPageBtn, 70, 110)
+nextPageBtn:SetScript("OnClick", function()
+    iconPickerPage = iconPickerPage + 1
+    RefreshIconPickerPage()
+end)
+
+iconPicker.pageText = iconPicker:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+iconPicker.pageText:SetPoint("LEFT", nextPageBtn, "RIGHT", 12, 0)
+
+local function ShowIconPicker()
+    RefreshIconPickerPage()
+    iconPicker:Show()
+end
+
+-- ---------------------------------------------------------------------
+-- Options Panel (tabbed)
+-- ---------------------------------------------------------------------
+
+local optionsPanel = CreateCompatFrame("Frame", "SimpleAmmoCountOptions", UIParent)
+optionsPanel:SetWidth(380)
+optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 550 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
+optionsPanel:Hide()
+
+-- Footer on every tab: addon version and the game client it detected.
+local CLIENT_DISPLAY_NAME = {
+    [CLIENT_ERA] = "WoW: Classic",
+    [CLIENT_TBC] = "WoW: Burning Crusade Classic",
+    [CLIENT_FOREVER] = "WoW: Forever",
+}
+local addonVersion
+if C_AddOns and C_AddOns.GetAddOnMetadata then
+    addonVersion = SafeCall(C_AddOns.GetAddOnMetadata, ADDON_NAME, "Version")
+end
+if not addonVersion and GetAddOnMetadata then
+    addonVersion = SafeCall(GetAddOnMetadata, ADDON_NAME, "Version")
+end
+local footerText = optionsPanel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+footerText:SetPoint("BOTTOMLEFT", 16, 12)
+footerText:SetText(string.format(L.FOOTER, tostring(addonVersion or "?"), CLIENT_DISPLAY_NAME[CLIENT] or tostring(CLIENT)))
+
+-- Keep the icon visible while the options are open (even with "only show
+-- when low or out" on) so it can still be positioned and previewed.
+optionsPanel:SetScript("OnShow", function()
+    optionsPanelOpen = true
+    ApplyOnScreenIconVisibility()
+end)
+optionsPanel:SetScript("OnHide", function()
+    optionsPanelOpen = false
+    ApplyOnScreenIconVisibility()
+end)
+
+-- Tab content sits below the title + tab-button row, never under them:
+-- each content frame's TOPLEFT is offset down from the panel's, rather
+-- than the frame sharing the panel's own top-left corner.
+local CONTENT_TOP_OFFSET = -82
+
+local function CreateTabContentFrame()
+    local f = CreateFrame("Frame", nil, optionsPanel)
+    f:SetPoint("TOPLEFT", optionsPanel, "TOPLEFT", 0, CONTENT_TOP_OFFSET)
+    f:SetPoint("BOTTOMRIGHT", optionsPanel, "BOTTOMRIGHT", 0, 0)
+    return f
+end
+
+local generalTab = CreateTabContentFrame()
+
+local appearanceTab = CreateTabContentFrame()
+appearanceTab:Hide()
+
+local brokerTab = CreateTabContentFrame()
+brokerTab:Hide()
+
+local tabFrames = { generalTab, appearanceTab, brokerTab }
+local tabButtons = {}
+
+local function SelectTab(index)
+    for i, tabFrame in ipairs(tabFrames) do
+        if i == index then
+            tabFrame:Show()
+            tabButtons[i]:Disable()
+        else
+            tabFrame:Hide()
+            tabButtons[i]:Enable()
+        end
+    end
+end
+
+local function BuildTabButtons()
+    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER }
+    local baseWidths = { 90, 90, 130 }
+    local prev
+    for i, label in ipairs(labels) do
+        local btn = CreateFrame("Button", nil, optionsPanel, "UIPanelButtonTemplate")
+        btn:SetHeight(22)
+        btn:SetWidth(baseWidths[i])
+        if prev then
+            btn:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+        else
+            btn:SetPoint("TOPLEFT", 16, -48)
+        end
+        btn:SetText(label)
+        btn:SetScript("OnClick", function() SelectTab(i) end)
+        tabButtons[i] = btn
+        prev = btn
+    end
+
+    -- Translated tab names can be wider than the English ones: widen each
+    -- tab to fit its label, then shrink them all evenly if the row would
+    -- run past the panel's right edge.
+    local widths, total = {}, 4 * (#tabButtons - 1)
+    for i, btn in ipairs(tabButtons) do
+        FitButtonWidth(btn, baseWidths[i], 200)
+        widths[i] = tonumber(btn:GetWidth()) or baseWidths[i]
+        total = total + widths[i]
+    end
+    local available = 380 - 32
+    if total > available then
+        local scale = (available - 4 * (#tabButtons - 1)) / (total - 4 * (#tabButtons - 1))
+        for i, btn in ipairs(tabButtons) do
+            btn:SetWidth(math.floor(widths[i] * scale))
+        end
+    end
+end
+
+-- ---- General tab: title, lock, low-ammo color/threshold, reset ----
+
+local function BuildGeneralTab()
+    local title = optionsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText(L.OPTIONS_TITLE)
+
+    local lockCheck = CreateFrame("CheckButton", "SimpleAmmoCountLockCheck", generalTab, "UICheckButtonTemplate")
+    lockCheck:SetPoint("TOPLEFT", 16, -16)
+    GetGlobal(lockCheck:GetName() .. "Text"):SetText(L.OPT_LOCK)
+    lockCheck:SetScript("OnClick", function(self)
+        SetLocked(self:GetChecked() and true or false)
+    end)
+
+    local lowCheck = CreateFrame("CheckButton", "SimpleAmmoCountLowCheck", generalTab, "UICheckButtonTemplate")
+    lowCheck:SetPoint("TOPLEFT", lockCheck, "BOTTOMLEFT", 0, -30)
+    GetGlobal(lowCheck:GetName() .. "Text"):SetText(L.OPT_LOW_COLOR)
+    lowCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.useLowAmmoColor = self:GetChecked() and true or false
+        UpdateAmmoDisplay()
+    end)
+
+    local slider = CreateFrame("Slider", "SimpleAmmoCountThresholdSlider", generalTab, "OptionsSliderTemplate")
+    slider:SetPoint("TOPLEFT", lowCheck, "BOTTOMLEFT", 4, -36)
+    slider:SetWidth(200)
+    slider:SetMinMaxValues(1, 400)
+    slider:SetValueStep(1)
+    GetGlobal(slider:GetName() .. "Low"):SetText("1")
+    GetGlobal(slider:GetName() .. "High"):SetText("400")
+    GetGlobal(slider:GetName() .. "Text"):SetText(L.OPT_LOW_THRESHOLD)
+
+    local sliderValueText = generalTab:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    sliderValueText:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, -6)
+    slider:SetScript("OnValueChanged", function(self, value)
+        value = math.floor(value + 0.5)
+        SimpleAmmoCountDB.lowAmmoThreshold = value
+        sliderValueText:SetText(string.format(L.OPT_CURRENT, value))
+        UpdateAmmoDisplay()
+    end)
+
+    -- The thrown durability slider only applies where Thrown weapons use
+    -- durability (WoW: Forever). On the Classic clients a Thrown weapon's
+    -- stack count is checked against the Low Ammo Threshold above instead.
+    local thrownSlider, thrownValueText
+    local belowSliders = sliderValueText
+    if not THROWN_USES_STACK_COUNT then
+        thrownSlider = CreateFrame("Slider", "SimpleAmmoCountThrownThresholdSlider", generalTab, "OptionsSliderTemplate")
+        thrownSlider:SetPoint("TOPLEFT", sliderValueText, "BOTTOMLEFT", 0, -34)
+        thrownSlider:SetWidth(200)
+        thrownSlider:SetMinMaxValues(1, 100)
+        thrownSlider:SetValueStep(1)
+        GetGlobal(thrownSlider:GetName() .. "Low"):SetText("1")
+        GetGlobal(thrownSlider:GetName() .. "High"):SetText("100")
+        GetGlobal(thrownSlider:GetName() .. "Text"):SetText(L.OPT_LOW_THROWN)
+
+        thrownValueText = generalTab:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        thrownValueText:SetPoint("TOPLEFT", thrownSlider, "BOTTOMLEFT", 0, -6)
+        thrownSlider:SetScript("OnValueChanged", function(self, value)
+            value = math.floor(value + 0.5)
+            SimpleAmmoCountDB.lowThrownDurability = value
+            thrownValueText:SetText(string.format(L.OPT_CURRENT, value))
+            UpdateAmmoDisplay()
+        end)
+        belowSliders = thrownValueText
+    end
+
+    local onlyLowCheck = CreateFrame("CheckButton", "SimpleAmmoCountOnlyLowCheck", generalTab, "UICheckButtonTemplate")
+    onlyLowCheck:SetPoint("TOPLEFT", belowSliders, "BOTTOMLEFT", -4, -16)
+    GetGlobal(onlyLowCheck:GetName() .. "Text"):SetText(L.OPT_ONLY_LOW)
+    onlyLowCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.onlyShowWhenLow = self:GetChecked() and true or false
+        ApplyOnScreenIconVisibility()
+    end)
+
+    local resetBtn = CreateFrame("Button", nil, generalTab, "UIPanelButtonTemplate")
+    resetBtn:SetWidth(140)
+    resetBtn:SetHeight(22)
+    resetBtn:SetPoint("TOPLEFT", onlyLowCheck, "BOTTOMLEFT", 0, -14)
+    resetBtn:SetText(L.OPT_RESET)
+    FitButtonWidth(resetBtn, 140, 210)
+    resetBtn:SetScript("OnClick", function()
+        SimpleAmmoCountDB.point = { "CENTER", "UIParent", "CENTER", 0, 150 }
+        ApplyPosition()
+    end)
+
+    local hint = generalTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", resetBtn, "BOTTOMLEFT", 4, -14)
+    hint:SetWidth(320)
+    hint:SetJustifyH("LEFT")
+    hint:SetText(L.OPT_TIP)
+
+    generalTab.RefreshValues = function()
+        lockCheck:SetChecked(SimpleAmmoCountDB.locked)
+        lowCheck:SetChecked(SimpleAmmoCountDB.useLowAmmoColor)
+        onlyLowCheck:SetChecked(SimpleAmmoCountDB.onlyShowWhenLow)
+        slider:SetValue(SimpleAmmoCountDB.lowAmmoThreshold)
+        sliderValueText:SetText(string.format(L.OPT_CURRENT, SimpleAmmoCountDB.lowAmmoThreshold))
+        if thrownSlider then
+            thrownSlider:SetValue(SimpleAmmoCountDB.lowThrownDurability)
+            thrownValueText:SetText(string.format(L.OPT_CURRENT, SimpleAmmoCountDB.lowThrownDurability))
+        end
+    end
+end
+
+-- ---- Appearance tab: icon size, custom icon picker ----
+
+local function BuildAppearanceTab()
+    local sizeSlider = CreateFrame("Slider", "SimpleAmmoCountSizeSlider", appearanceTab, "OptionsSliderTemplate")
+    sizeSlider:SetPoint("TOPLEFT", 20, -20)
+    sizeSlider:SetWidth(200)
+    sizeSlider:SetMinMaxValues(20, 64)
+    sizeSlider:SetValueStep(1)
+    GetGlobal(sizeSlider:GetName() .. "Low"):SetText("20")
+    GetGlobal(sizeSlider:GetName() .. "High"):SetText("64")
+    GetGlobal(sizeSlider:GetName() .. "Text"):SetText(L.OPT_ICON_SIZE)
+
+    local sizeValueText = appearanceTab:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    sizeValueText:SetPoint("TOPLEFT", sizeSlider, "BOTTOMLEFT", 0, -6)
+    sizeSlider:SetScript("OnValueChanged", function(self, value)
+        value = math.floor(value + 0.5)
+        SimpleAmmoCountDB.iconSize = value
+        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, value))
+        ApplyIconSize()
+    end)
+
+    local customLabel = appearanceTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    customLabel:SetPoint("TOPLEFT", sizeValueText, "BOTTOMLEFT", 0, -30)
+    customLabel:SetText(L.OPT_CUSTOM_ICON)
+
+    -- Drag-and-drop target (WeakAuras-style): drop an item from your
+    -- bags/inventory onto this square to use that item's icon. Uses a
+    -- plain empty-slot texture for the border rather than a Backdrop
+    -- template, since that's available unchanged across every client
+    -- generation.
+    local dropButton = CreateFrame("Button", nil, appearanceTab)
+    dropButton:SetWidth(40)
+    dropButton:SetHeight(40)
+    dropButton:SetPoint("TOPLEFT", customLabel, "BOTTOMLEFT", 0, -10)
+    dropButton:EnableMouse(true)
+
+    local slotBG = dropButton:CreateTexture(nil, "BACKGROUND")
+    slotBG:SetAllPoints(dropButton)
+    slotBG:SetTexture("Interface\\Buttons\\UI-EmptySlot")
+
+    local previewTex = dropButton:CreateTexture(nil, "ARTWORK")
+    previewTex:SetPoint("TOPLEFT", 4, -4)
+    previewTex:SetPoint("BOTTOMRIGHT", -4, 4)
+
+    local dropHint = appearanceTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    dropHint:SetPoint("LEFT", dropButton, "RIGHT", 10, 0)
+    dropHint:SetWidth(120)
+    dropHint:SetJustifyH("LEFT")
+    dropHint:SetText(L.OPT_DROP_HINT)
+
+    -- GetItemIcon() is a plain icon-path lookup that works immediately
+    -- even for items the client hasn't fully cached yet, unlike
+    -- GetItemInfo()/GetItemInfoInstant() which can return nothing on
+    -- the first call for an item you haven't recently seen. It's used
+    -- as the primary path here, with the others as fallback.
+    local function ApplyCustomIcon(icon)
+        if not icon then return end
+        SimpleAmmoCountDB.customIcon = icon
+        UpdateAmmoDisplay()
+        previewTex:SetTexture(icon)
+    end
+
+    local function HandleDroppedItem()
+        local infoType, itemID, itemLink = GetCursorInfo()
+        if infoType == "item" then
+            local icon = GetIconFromItemID(itemID or itemLink)
+            if icon then
+                ApplyCustomIcon(icon)
+            else
+                Chat(L.MSG_ICON_NOT_FOUND_ITEM)
+            end
+        end
+        ClearCursor()
+    end
+
+    dropButton:SetScript("OnReceiveDrag", HandleDroppedItem)
+    dropButton:SetScript("OnMouseUp", function()
+        if GetCursorInfo() then
+            HandleDroppedItem()
+        end
+    end)
+
+    -- Manual entry: type an item ID and press Enter.
+    local idLabel = appearanceTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    idLabel:SetPoint("TOPLEFT", dropButton, "BOTTOMLEFT", 0, -14)
+    idLabel:SetText(L.OPT_ENTER_ID)
+
+    local idBox = CreateFrame("EditBox", nil, appearanceTab, "InputBoxTemplate")
+    idBox:SetWidth(80)
+    idBox:SetHeight(20)
+    idBox:SetPoint("LEFT", idLabel, "RIGHT", 12, 0)
+    idBox:SetAutoFocus(false)
+    idBox:SetNumeric(true)
+    idBox:SetMaxLetters(8)
+    idBox:SetScript("OnEnterPressed", function(self)
+        local text = self:GetText()
+        local icon = GetIconFromItemID(text)
+        if icon then
+            ApplyCustomIcon(icon)
+        else
+            Chat(string.format(L.MSG_ICON_NOT_FOUND_ID, tostring(text)))
+        end
+        self:ClearFocus()
+    end)
+
+    local chooseBtn = CreateFrame("Button", nil, appearanceTab, "UIPanelButtonTemplate")
+    chooseBtn:SetWidth(120)
+    chooseBtn:SetHeight(22)
+    chooseBtn:SetPoint("TOPLEFT", idLabel, "BOTTOMLEFT", 0, -16)
+    chooseBtn:SetText(L.OPT_BROWSE)
+    FitButtonWidth(chooseBtn, 120, 160)
+    chooseBtn:SetScript("OnClick", ShowIconPicker)
+
+    local autoBtn = CreateFrame("Button", nil, appearanceTab, "UIPanelButtonTemplate")
+    autoBtn:SetWidth(160)
+    autoBtn:SetHeight(22)
+    autoBtn:SetPoint("LEFT", chooseBtn, "RIGHT", 8, 0)
+    autoBtn:SetText(L.OPT_AUTO_ICON)
+    FitButtonWidth(autoBtn, 160, 190)
+    autoBtn:SetScript("OnClick", function()
+        SimpleAmmoCountDB.customIcon = nil
+        UpdateAmmoDisplay()
+        previewTex:SetTexture(nil)
+    end)
+
+    local hint = appearanceTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", chooseBtn, "BOTTOMLEFT", 0, -16)
+    hint:SetWidth(320)
+    hint:SetJustifyH("LEFT")
+    hint:SetText(L.OPT_ICON_HINT)
+
+    -- Color swatches are anchored to the element above them, not to
+    -- fixed absolute coordinates, so they can never overlap anything
+    -- above no matter how tall its label/value text ends up being.
+    local normalLabel = MakeColorSwatch(appearanceTab, L.OPT_NORMAL_COLOR, hint, "BOTTOMLEFT", 0, -24,
+        function() return SimpleAmmoCountDB.textColor end,
+        function(r, g, b)
+            SimpleAmmoCountDB.textColor.r = r
+            SimpleAmmoCountDB.textColor.g = g
+            SimpleAmmoCountDB.textColor.b = b
+        end)
+
+    local lowLabel = MakeColorSwatch(appearanceTab, L.OPT_LOW_AMMO_COLOR, normalLabel, "BOTTOMLEFT", 0, -20,
+        function() return SimpleAmmoCountDB.lowAmmoColor end,
+        function(r, g, b)
+            SimpleAmmoCountDB.lowAmmoColor.r = r
+            SimpleAmmoCountDB.lowAmmoColor.g = g
+            SimpleAmmoCountDB.lowAmmoColor.b = b
+        end)
+
+    iconPicker.RefreshPreview = function()
+        previewTex:SetTexture(SimpleAmmoCountDB.customIcon)
+    end
+
+    appearanceTab.RefreshValues = function()
+        sizeSlider:SetValue(SimpleAmmoCountDB.iconSize)
+        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, SimpleAmmoCountDB.iconSize))
+        previewTex:SetTexture(SimpleAmmoCountDB.customIcon)
+    end
+end
+
+-- ---- Broker / Minimap tab ----
+
+
+local function BuildBrokerTab()
+    local minimapCheck = CreateFrame("CheckButton", "SimpleAmmoCountMinimapCheck", brokerTab, "UICheckButtonTemplate")
+    minimapCheck:SetPoint("TOPLEFT", 20, -20)
+    GetGlobal(minimapCheck:GetName() .. "Text"):SetText(L.OPT_SHOW_MINIMAP)
+    minimapCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.minimap.hide = not self:GetChecked()
+        if dbicon and brokerObj then
+            if SimpleAmmoCountDB.minimap.hide then
+                dbicon:Hide(ADDON_NAME)
+            else
+                dbicon:Show(ADDON_NAME)
+            end
+        end
+    end)
+
+    local onScreenCheck = CreateFrame("CheckButton", "SimpleAmmoCountOnScreenCheck", brokerTab, "UICheckButtonTemplate")
+    onScreenCheck:SetPoint("TOPLEFT", minimapCheck, "BOTTOMLEFT", 0, -10)
+    GetGlobal(onScreenCheck:GetName() .. "Text"):SetText(L.OPT_SHOW_ONSCREEN)
+    onScreenCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.showOnScreenIcon = self:GetChecked() and true or false
+        ApplyOnScreenIconVisibility()
+    end)
+
+    local info = brokerTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    info:SetPoint("TOPLEFT", onScreenCheck, "BOTTOMLEFT", 0, -30)
+    info:SetWidth(320)
+    info:SetJustifyH("LEFT")
+    info:SetText(L.OPT_BROKER_INFO)
+
+    brokerTab.RefreshValues = function()
+        minimapCheck:SetChecked(not SimpleAmmoCountDB.minimap.hide)
+        onScreenCheck:SetChecked(SimpleAmmoCountDB.showOnScreenIcon ~= false)
+    end
+end
+
+local function ToggleOptionsImpl()
+    if optionsPanel:IsShown() then
+        optionsPanel:Hide()
+    else
+        for _, tabFrame in ipairs(tabFrames) do
+            if tabFrame.RefreshValues then tabFrame.RefreshValues() end
+        end
+        SelectTab(1)
+        optionsPanel:Show()
+    end
+end
+ToggleOptions = ToggleOptionsImpl
+
+-- ---------------------------------------------------------------------
+-- Options window chrome
+-- ---------------------------------------------------------------------
+
+local function SkinOptionsPanelAsWindow()
+    optionsPanel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    optionsPanel:SetFrameStrata("DIALOG")
+    optionsPanel:SetMovable(true)
+    optionsPanel:EnableMouse(true)
+    optionsPanel:RegisterForDrag("LeftButton")
+    optionsPanel:SetScript("OnDragStart", optionsPanel.StartMoving)
+    optionsPanel:SetScript("OnDragStop", optionsPanel.StopMovingOrSizing)
+
+    local bg = optionsPanel:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(optionsPanel)
+    SetSolidColor(bg, 0, 0, 0, 0.8)
+
+    if optionsPanel.SetBackdrop then
+        optionsPanel:SetBackdrop({
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            tile = true, tileSize = 32, edgeSize = 32,
+            insets = { left = 11, right = 12, top = 12, bottom = 11 }
+        })
+    end
+
+    local closeBtn = CreateFrame("Button", nil, optionsPanel, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -5, -5)
+end
+
+-- ---------------------------------------------------------------------
+-- Minimap button
+-- ---------------------------------------------------------------------
+
+-- The minimap button is created by LibDBIcon-1.0 from the DataBroker
+-- object above. Using the standard library (instead of a hand-built
+-- button) is what lets minimap-button manager addons such as Leatrix
+-- Plus (Minimap Button Bag / "Combine addon buttons"), MinimapButtonButton
+-- and similar detect, group, and reposition it correctly, including when
+-- the minimap is made square or rescaled.
+local function CreateMinimapButton()
+    if not (dbicon and brokerObj) then return end
+    if not dbicon:IsRegistered(ADDON_NAME) then
+        dbicon:Register(ADDON_NAME, brokerObj, SimpleAmmoCountDB.minimap)
+    end
+end
+
+local function PrintDiag(msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffSAC-Diag:|r " .. msg)
+end
+
+local function RunDiagnostics(itemIDStr)
+    PrintDiag("C_Item exists: " .. tostring(C_Item ~= nil))
+    if C_Item then
+        PrintDiag("  C_Item.GetItemCount exists: " .. tostring(C_Item.GetItemCount ~= nil))
+        PrintDiag("  C_Item.GetItemIconByID exists: " .. tostring(C_Item.GetItemIconByID ~= nil))
+        PrintDiag("  C_Item.GetItemInfoInstant exists: " .. tostring(C_Item.GetItemInfoInstant ~= nil))
+        PrintDiag("  C_Item.GetItemInfo exists: " .. tostring(C_Item.GetItemInfo ~= nil))
+    end
+
+    PrintDiag("C_Container exists: " .. tostring(C_Container ~= nil))
+    if C_Container then
+        PrintDiag("  C_Container.GetContainerNumSlots exists: " .. tostring(C_Container.GetContainerNumSlots ~= nil))
+        PrintDiag("  C_Container.GetContainerItemInfo exists: " .. tostring(C_Container.GetContainerItemInfo ~= nil))
+    end
+    PrintDiag("GetContainerNumSlots (global) exists: " .. tostring(GetContainerNumSlots ~= nil))
+    PrintDiag("GetContainerItemInfo (global) exists: " .. tostring(GetContainerItemInfo ~= nil))
+
+    PrintDiag("C_Macro exists: " .. tostring(C_Macro ~= nil))
+    if C_Macro then
+        PrintDiag("  C_Macro.GetNumMacroIcons exists: " .. tostring(C_Macro.GetNumMacroIcons ~= nil))
+        PrintDiag("  C_Macro.GetMacroIconInfo exists: " .. tostring(C_Macro.GetMacroIconInfo ~= nil))
+        PrintDiag("  C_Macro.GetAllMacroIcons exists: " .. tostring(C_Macro.GetAllMacroIcons ~= nil))
+    end
+
+    PrintDiag("GetNumMacroIcons exists: " .. tostring(GetNumMacroIcons ~= nil))
+    if GetNumMacroIcons then
+        local ok, n = pcall(GetNumMacroIcons)
+        PrintDiag("  call ok=" .. tostring(ok) .. " count=" .. tostring(n))
+    end
+    PrintDiag("GetMacroIconInfo exists: " .. tostring(GetMacroIconInfo ~= nil))
+    if GetMacroIconInfo then
+        local ok, tex = pcall(GetMacroIconInfo, 1)
+        PrintDiag("  call(1) ok=" .. tostring(ok) .. " texture=" .. tostring(tex))
+    end
+
+    local id = tonumber(itemIDStr)
+    if not id then
+        PrintDiag("No item ID given - skipping item-icon checks. Use /sac debug <itemID>.")
+        return
+    end
+
+    if C_Item then
+        if C_Item.GetItemIconByID then
+            local ok, tex = pcall(C_Item.GetItemIconByID, id)
+            PrintDiag("C_Item.GetItemIconByID(" .. id .. ") ok=" .. tostring(ok) .. " texture=" .. tostring(tex))
+        end
+        if C_Item.GetItemInfoInstant then
+            local ok, a, b, c, d, e = pcall(C_Item.GetItemInfoInstant, id)
+            PrintDiag("C_Item.GetItemInfoInstant(" .. id .. ") ok=" .. tostring(ok) .. " icon(5th val)=" .. tostring(e))
+        end
+        if C_Item.GetItemInfo then
+            local ok, name, link, q, lvl, minlvl, itype, isub, stack, eloc, texture = pcall(C_Item.GetItemInfo, id)
+            PrintDiag("C_Item.GetItemInfo(" .. id .. ") ok=" .. tostring(ok) .. " name=" .. tostring(name) .. " texture(10th val)=" .. tostring(texture))
+        end
+    end
+
+    PrintDiag("GetItemIcon exists: " .. tostring(GetItemIcon ~= nil))
+    if GetItemIcon then
+        local ok, tex = pcall(GetItemIcon, id)
+        PrintDiag("  call(" .. id .. ") ok=" .. tostring(ok) .. " texture=" .. tostring(tex))
+    end
+
+    PrintDiag("GetItemInfoInstant exists: " .. tostring(GetItemInfoInstant ~= nil))
+    if GetItemInfoInstant then
+        local ok, a, b, c, d, e = pcall(GetItemInfoInstant, id)
+        PrintDiag("  call(" .. id .. ") ok=" .. tostring(ok) .. " icon(5th val)=" .. tostring(e))
+    end
+
+    PrintDiag("GetItemInfo exists: " .. tostring(GetItemInfo ~= nil))
+    if GetItemInfo then
+        local ok, name, link, q, lvl, minlvl, itype, isub, stack, eloc, texture = pcall(GetItemInfo, id)
+        PrintDiag("  call(" .. id .. ") ok=" .. tostring(ok) .. " name=" .. tostring(name) .. " texture(10th val)=" .. tostring(texture))
+    end
+
+    -- Bag-scan fallback check: does any bag slot report this itemID?
+    local found = false
+    for bag = 0, 4 do
+        local numSlots
+        if C_Container and C_Container.GetContainerNumSlots then
+            local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+            if ok then numSlots = n end
+        end
+        if not numSlots and GetContainerNumSlots then
+            local ok, n = pcall(GetContainerNumSlots, bag)
+            if ok then numSlots = n end
+        end
+        numSlots = numSlots or 0
+        for slot = 1, numSlots do
+            if C_Container and C_Container.GetContainerItemInfo then
+                local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+                if ok and info and info.itemID == id then
+                    PrintDiag("Found in bag " .. bag .. " slot " .. slot .. " via C_Container, icon=" .. tostring(info.iconFileID))
+                    found = true
+                end
+            end
+            if GetContainerItemInfo then
+                local ok, slotIcon, _, _, _, _, _, _, _, _, slotItemID = pcall(GetContainerItemInfo, bag, slot)
+                if ok and slotItemID == id then
+                    PrintDiag("Found in bag " .. bag .. " slot " .. slot .. " via global, icon=" .. tostring(slotIcon))
+                    found = true
+                end
+            end
+        end
+    end
+    if not found then
+        PrintDiag("Item " .. id .. " not found in bags via either container API (or neither API exists).")
+    end
+end
+
+local function RunWeaponDiagnostics()
+    local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+    PrintDiag("GetInventorySlotInfo('RangedSlot') = " .. tostring(rangedSlot))
+    if not rangedSlot then
+        PrintDiag("No RangedSlot on this client - weapon-type detection can't work at all.")
+        return
+    end
+
+    local itemID = SafeCall(GetInventoryItemID, "player", rangedSlot)
+    PrintDiag("GetInventoryItemID('player', " .. rangedSlot .. ") = " .. tostring(itemID))
+    if not itemID then
+        PrintDiag("Nothing equipped in the ranged slot (or the read failed) - equip a bow/gun/crossbow and retry.")
+        return
+    end
+
+    local texture = SafeCall(GetInventoryItemTexture, "player", rangedSlot)
+    PrintDiag("GetInventoryItemTexture = " .. tostring(texture))
+    PrintDiag("Classified from texture = " .. tostring(ClassifyWeaponTypeFromText(texture)))
+    PrintDiag("Final GetRangedWeaponType() result = " .. tostring(GetRangedWeaponType()))
+
+    scanTooltip:ClearLines()
+    local ok, err = pcall(scanTooltip.SetInventoryItem, scanTooltip, "player", rangedSlot)
+    PrintDiag("scanTooltip:SetInventoryItem ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+
+    local numLines = SafeCall(function() return scanTooltip:NumLines() end)
+    PrintDiag("Tooltip line count: " .. tostring(numLines))
+
+    for i = 1, 8 do
+        local lineFS = GetGlobal(scanTooltip:GetName() .. "TextLeft" .. i)
+        if lineFS then
+            local ok2, text = pcall(lineFS.GetText, lineFS)
+            PrintDiag("  line " .. i .. ": " .. (ok2 and tostring(text) or ("ERROR: " .. tostring(text))))
+        else
+            PrintDiag("  line " .. i .. ": (no such FontString global)")
+        end
+    end
+end
+
+local function RunAmmoDiagnostics()
+    local slotID = GetAmmoSlot()
+    PrintDiag("GetInventorySlotInfo('AmmoSlot') = " .. tostring(slotID))
+    if not slotID then
+        PrintDiag("No AmmoSlot on this client - ammo tracking can't work at all.")
+        return
+    end
+
+    local itemID = SafeCall(GetInventoryItemID, "player", slotID)
+    PrintDiag("GetInventoryItemID('player', " .. slotID .. ") = " .. tostring(itemID))
+
+    local texture = SafeCall(GetInventoryItemTexture, "player", slotID)
+    PrintDiag("GetInventoryItemTexture = " .. tostring(texture))
+
+    local c_itemCount
+    if C_Item and C_Item.GetItemCount then
+        c_itemCount = SafeCall(C_Item.GetItemCount, itemID)
+    end
+    PrintDiag("C_Item.GetItemCount(itemID) = " .. tostring(c_itemCount))
+
+    local legacyCount = SafeCall(GetInventoryItemCount, "player", slotID)
+    PrintDiag("GetInventoryItemCount('player', " .. slotID .. ") = " .. tostring(legacyCount))
+
+    local finalTexture, finalCount = GetAmmoTextureAndCount(slotID)
+    PrintDiag("GetAmmoTextureAndCount() result: texture=" .. tostring(finalTexture) .. " count=" .. tostring(finalCount))
+end
+
+-- Prints what the item-info API reports for the equipped ranged weapon,
+-- mirroring: /run local l = GetInventoryItemLink("player", 16); if l then
+-- print("Weapon Type:", select(7, C_Item.GetItemInfo(l))) end
+-- but for the Ranged slot, with every relevant field labeled.
+local function RunRangedInfoDiagnostics()
+    local rangedSlot = SafeCall(GetInventorySlotInfo, "RangedSlot")
+    PrintDiag("GetInventorySlotInfo('RangedSlot') = " .. tostring(rangedSlot))
+    if not rangedSlot then
+        PrintDiag("No RangedSlot on this client.")
+        return
+    end
+
+    local link = SafeCall(GetInventoryItemLink, "player", rangedSlot)
+    if not link then
+        PrintDiag("No ranged weapon equipped (GetInventoryItemLink returned nothing).")
+        return
+    end
+    PrintDiag("GetInventoryItemLink('player', " .. rangedSlot .. ") = " .. tostring(link))
+    PrintDiag("Item ID = " .. tostring(ExtractItemID(link)))
+
+    if C_Item and C_Item.GetItemInfo then
+        local name, _, quality, ilvl, minLevel, itemType, itemSubType, stackCount, equipLoc, icon, _, classID, subclassID =
+            SafeCall(C_Item.GetItemInfo, link)
+        if name then
+            PrintDiag("C_Item.GetItemInfo:")
+            PrintDiag("  name = " .. tostring(name))
+            PrintDiag("  quality = " .. tostring(quality) .. ", itemLevel = " .. tostring(ilvl) .. ", minLevel = " .. tostring(minLevel))
+            PrintDiag("  type (6th) = " .. tostring(itemType))
+            PrintDiag("  Weapon Type / subType (7th) = " .. tostring(itemSubType))
+            PrintDiag("  stackCount = " .. tostring(stackCount) .. ", equipLoc = " .. tostring(equipLoc))
+            PrintDiag("  icon = " .. tostring(icon))
+            PrintDiag("  classID = " .. tostring(classID) .. ", subclassID = " .. tostring(subclassID))
+        else
+            PrintDiag("C_Item.GetItemInfo returned nothing (item data may not be cached yet - run the command again in a moment).")
+        end
+    else
+        PrintDiag("C_Item.GetItemInfo does not exist on this client.")
+    end
+
+    if C_Item and C_Item.GetItemInfoInstant then
+        local _, instType, instSubType, instEquipLoc, instIcon, instClassID, instSubclassID =
+            SafeCall(C_Item.GetItemInfoInstant, link)
+        PrintDiag("C_Item.GetItemInfoInstant: type = " .. tostring(instType) .. ", subType = " .. tostring(instSubType) ..
+            ", equipLoc = " .. tostring(instEquipLoc) .. ", classID = " .. tostring(instClassID) ..
+            ", subclassID = " .. tostring(instSubclassID))
+    else
+        PrintDiag("C_Item.GetItemInfoInstant does not exist on this client.")
+    end
+
+    PrintDiag("Addon's own GetRangedWeaponType() = " .. tostring(GetRangedWeaponType()))
+end
+
+-- ---------------------------------------------------------------------
+-- Slash commands
+-- ---------------------------------------------------------------------
+
+SLASH_SIMPLEAMMOCOUNT1 = "/sac"
+SlashCmdList["SIMPLEAMMOCOUNT"] = function(msg)
+    msg = msg or ""
+    local lower = string.lower(msg)
+    if lower == "lock" then
+        SetLocked(true)
+        Chat(L.MSG_LOCKED)
+    elseif lower == "unlock" then
+        SetLocked(false)
+        Chat(L.MSG_UNLOCKED)
+    else
+        ToggleOptions()
+    end
+end
+
+-- ---------------------------------------------------------------------
+-- Event handling / init
+-- ---------------------------------------------------------------------
+
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("UNIT_INVENTORY_CHANGED")
+frame:RegisterEvent("BAG_UPDATE")
+-- PLAYER_EQUIPMENT_CHANGED is the modern (Mainline) event for any
+-- equipment slot changing, including the Ranged and Ammo slots. On this
+-- hybrid client, equipping a weapon (Ranged slot) reliably triggers a
+-- refresh, but equipping ammo straight into the Ammo slot doesn't always
+-- fire UNIT_INVENTORY_CHANGED/BAG_UPDATE the same way - leaving the
+-- display stuck at the old count until something else happened to
+-- trigger a refresh. Registering this as well covers that gap.
+frame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+-- Thrown weapons use durability as their ammo; this event fires as it drops.
+-- Wrapped in pcall in case this client doesn't know the event.
+pcall(frame.RegisterEvent, frame, "UPDATE_INVENTORY_DURABILITY")
+
+frame:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        -- Older versions stored the minimap button position as "angle";
+        -- LibDBIcon uses "minimapPos" (same degrees), so carry it over.
+        if SimpleAmmoCountDB and type(SimpleAmmoCountDB.minimap) == "table" then
+            local mm = SimpleAmmoCountDB.minimap
+            if mm.angle and mm.minimapPos == nil then
+                mm.minimapPos = mm.angle
+            end
+            mm.angle = nil
+        end
+        SimpleAmmoCountDB = CopyDefaults(DEFAULTS, SimpleAmmoCountDB)
+        ApplyPosition()
+        ApplyIconSize()
+        ApplyLockState()
+        ApplyOnScreenIconVisibility()
+
+        BuildTabButtons()
+        BuildGeneralTab()
+        BuildAppearanceTab()
+        BuildBrokerTab()
+        SkinOptionsPanelAsWindow()
+        SelectTab(1)
+
+        CreateMinimapButton()
+
+        UpdateAmmoDisplay()
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        UpdateAmmoDisplay()
+    elseif event == "UNIT_INVENTORY_CHANGED" then
+        if arg1 == "player" then
+            UpdateAmmoDisplay()
+        end
+    elseif event == "BAG_UPDATE" then
+        UpdateAmmoDisplay()
+        RefreshAmmoMenuIfShown()
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        UpdateAmmoDisplay()
+        RefreshAmmoMenuIfShown()
+    elseif event == "UPDATE_INVENTORY_DURABILITY" then
+        UpdateAmmoDisplay()
+    end
+end)
+
+frame:SetScript("OnMouseUp", function(self, button)
+    if button == "RightButton" then
+        ToggleOptions()
+    elseif button == "LeftButton" then
+        if frameDragged then
+            frameDragged = false
+        else
+            ToggleAmmoMenu()
+        end
+    end
+end)
+
+frame:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("SimpleAmmoCount")
+    GameTooltip:AddLine(L.TOOLTIP_CHOOSE_AMMO, 1, 1, 1)
+    GameTooltip:AddLine(L.TOOLTIP_OPTIONS, 1, 1, 1)
+    GameTooltip:Show()
+end)
+frame:SetScript("OnLeave", function()
+    GameTooltip:Hide()
+end)
