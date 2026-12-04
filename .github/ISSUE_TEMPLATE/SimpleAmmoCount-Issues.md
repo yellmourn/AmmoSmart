@@ -2,8 +2,8 @@
 name: SimpleAmmoCount Issues
 about: SimpleAmmoCount Issues
 title: ''
-labels: bug
-assignees: Yellmourn
+labels: bug, enhancement
+assignees: yellmourn
 
 ---
 
