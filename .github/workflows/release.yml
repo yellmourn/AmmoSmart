@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - SimpleAmmoCount.toc
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Read version from SimpleAmmoCount.toc
+        id: version
+        run: |
+          VERSION=$(grep -m1 '^## Version:' SimpleAmmoCount.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r' | xargs)
+          if [ -z "$VERSION" ]; then
+            echo "No '## Version:' line found in SimpleAmmoCount.toc" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Stop if this version is already released
+        id: check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Also checks the tag without "v", used by releases made before this workflow.
+          if gh release view "v$VERSION" >/dev/null 2>&1 || gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "A release for $VERSION already exists. Nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build zip
+        if: steps.check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p build/SimpleAmmoCount
+          git archive HEAD | tar -x -C build/SimpleAmmoCount
+          rm -rf build/SimpleAmmoCount/.github
+          cd build
+          zip -rq "SimpleAmmoCount-$VERSION.zip" SimpleAmmoCount
+
+      - name: Get release notes from CHANGELOG.md
+        if: steps.check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v ver="$VERSION" '
+            { sub(/\r$/, "") }
+            /^## / { if (found) exit; if ($0 == "## " ver) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > build/notes.md
+          if [ ! -s build/notes.md ]; then
+            echo "No '## $VERSION' section found in CHANGELOG.md" >&2
+            exit 1
+          fi
+          cat build/notes.md
+
+      - name: Publish release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          PRERELEASE=""
+          case "$VERSION" in
+            *alpha*|*beta*) PRERELEASE="--prerelease" ;;
+          esac
+          gh release create "v$VERSION" "build/SimpleAmmoCount-$VERSION.zip" \
+            --target "$GITHUB_SHA" \
+            --title "Release $VERSION" \
+            --notes-file build/notes.md \
+            $PRERELEASE
