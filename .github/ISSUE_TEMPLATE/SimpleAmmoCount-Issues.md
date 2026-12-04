@@ -1,9 +1,10 @@
 ---
 name: SimpleAmmoCount Issues
 about: SimpleAmmoCount Issues
-title: ''
-labels: bug, enhancement
+title: "[BUG]"
+labels: bug
 assignees: yellmourn
+type: Bug
 
 ---
 
