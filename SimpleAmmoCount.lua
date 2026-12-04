@@ -117,6 +117,10 @@ local DEFAULTS = {
     minimap = { hide = false, minimapPos = 215 },
     showOnScreenIcon = true,
     onlyShowWhenLow = false,
+    restockEnabled = false,
+    restockFillEmpty = true,
+    restockAmount = 1000,
+    restockLimit = 0, -- copper; 0 = no limit
 }
 
 local function CopyDefaults(src, dst)
@@ -956,6 +960,335 @@ if UISpecialFrames then
 end
 
 -- ---------------------------------------------------------------------
+-- Auto-restock
+-- When a vendor window opens and auto-restock is on, buy Arrows (Bow,
+-- Crossbow) or Bullets (Gun) for the equipped ranged weapon. Thrown
+-- weapons are never bought.
+--   * "Fill empty slots" on:  one vendor stack per stack that fits in the
+--     empty slots of your Quiver (arrows) or Ammo Pouch (bullets).
+--   * "Fill empty slots" off: the amount typed in the options (a multiple
+--     of 200, the vendor stack size).
+-- Purchases never go over the spending limit (0 = no limit) or the
+-- money you have. With ammo equipped, only that same ammo is bought; with
+-- none equipped, the highest-level ammo of the right type you can use.
+-- ---------------------------------------------------------------------
+
+local RESTOCK_STACK = 200          -- vendor stack size for arrows/bullets
+local RESTOCK_MAX_AMOUNT = 10000
+local BAG_FAMILY_QUIVER = 1        -- container family bit for quivers (arrows)
+local BAG_FAMILY_AMMO_POUCH = 2    -- container family bit for ammo pouches (bullets)
+local BUY_INTERVAL = 0.25          -- seconds between purchases, so none are dropped
+
+local function RoundRestockAmount(value)
+    value = tonumber(value) or 0
+    local amount = math.floor((value + RESTOCK_STACK / 2) / RESTOCK_STACK) * RESTOCK_STACK
+    if amount < RESTOCK_STACK then amount = RESTOCK_STACK end
+    if amount > RESTOCK_MAX_AMOUNT then amount = RESTOCK_MAX_AMOUNT end
+    return amount
+end
+
+local function FormatMoney(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    if GetCoinTextureString then
+        local ok, text = pcall(GetCoinTextureString, copper)
+        if ok and text then return text end
+    end
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    if g > 0 then return string.format("%dg %ds %dc", g, s, c) end
+    if s > 0 then return string.format("%ds %dc", s, c) end
+    return string.format("%dc", c)
+end
+
+local QUIVER_CLASS_ID = 11
+local QUIVER_FAMILY_BY_SUBCLASS = { [2] = BAG_FAMILY_QUIVER, [3] = BAG_FAMILY_AMMO_POUCH }
+
+local function HasFamilyBit(family, familyBit)
+    family = tonumber(family) or 0
+    if bit and bit.band then return bit.band(family, familyBit) ~= 0 end
+    return family % (familyBit * 2) >= familyBit
+end
+
+-- Some clients report a quiver/ammo pouch as an ordinary bag (family 0),
+-- so also look at the bag item itself: item class 11 (Quiver) with
+-- subclass 2 (Quiver) or 3 (Ammo Pouch).
+local function GetBagItemFamily(bag)
+    local invID
+    if C_Container and C_Container.ContainerIDToInventoryID then
+        invID = SafeCall(C_Container.ContainerIDToInventoryID, bag)
+    end
+    if not invID and ContainerIDToInventoryID then
+        invID = SafeCall(ContainerIDToInventoryID, bag)
+    end
+    if not invID then return 0 end
+    local bagItemID = SafeCall(GetInventoryItemID, "player", invID)
+    if not bagItemID then return 0 end
+    local _, _, _, _, _, classID, subclassID = ItemInfoInstant(bagItemID)
+    if classID == QUIVER_CLASS_ID and QUIVER_FAMILY_BY_SUBCLASS[subclassID] then
+        return QUIVER_FAMILY_BY_SUBCLASS[subclassID]
+    end
+    if GetItemFamily then
+        return tonumber(SafeCall(GetItemFamily, bagItemID)) or 0
+    end
+    return 0
+end
+
+-- Free slots in bags 0-4: those in quivers/ammo pouches of the given
+-- family, and those in ordinary bags.
+local function CountFreeBagSlots(familyBit)
+    local inFamily, general = 0, 0
+    for bag = 0, 4 do
+        local free, family
+        if C_Container and C_Container.GetContainerNumFreeSlots then
+            free, family = SafeCall(C_Container.GetContainerNumFreeSlots, bag)
+        end
+        if free == nil and GetContainerNumFreeSlots then
+            free, family = SafeCall(GetContainerNumFreeSlots, bag)
+        end
+        free = tonumber(free) or 0
+        family = tonumber(family) or 0
+        if family == 0 and bag > 0 then family = GetBagItemFamily(bag) end
+        if family == 0 then
+            general = general + free
+        elseif HasFamilyBit(family, familyBit) then
+            inFamily = inFamily + free
+        end
+    end
+    return inFamily, general
+end
+
+-- Vendor item info. Newer clients replaced GetMerchantItemInfo with
+-- C_MerchantFrame.GetItemInfo (returns a table), so try both.
+-- Returns name, price, stack size, number available (-1 = unlimited).
+local function MerchantItemInfo(i)
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = SafeCall(C_MerchantFrame.GetItemInfo, i)
+        if type(info) == "table" then
+            return info.name, info.price, info.stackCount, info.numAvailable
+        end
+    end
+    if GetMerchantItemInfo then
+        local name, _, price, quantity, numAvailable = SafeCall(GetMerchantItemInfo, i)
+        return name, price, quantity, numAvailable
+    end
+end
+
+local function MerchantItemID(i)
+    if GetMerchantItemID then
+        local id = SafeCall(GetMerchantItemID, i)
+        if id then return id, nil end
+    end
+    local link = GetMerchantItemLink and SafeCall(GetMerchantItemLink, i)
+    return ExtractItemID(link), link
+end
+
+-- Required level of an item (nil if the client hasn't loaded it yet).
+local function ItemRequiredLevel(itemID)
+    local minLevel = select(5, ItemInfoFull(itemID))
+    return tonumber(minLevel)
+end
+
+-- Finds the vendor ammo to buy:
+--   * the ammo you have equipped, if this vendor sells it;
+--   * with no ammo equipped, the highest-level ammo of the right type that
+--     you are high enough level to use.
+-- Returns the entry, or nil plus a reason ("NOT_SOLD", "NONE", "LOADING").
+local function FindRestockItem(kind)
+    local numItems = tonumber(SafeCall(GetMerchantNumItems)) or 0
+    if numItems == 0 then return nil, "LOADING" end
+
+    local equippedID
+    local ammoSlot = GetAmmoSlot()
+    if ammoSlot then equippedID = SafeCall(GetInventoryItemID, "player", ammoSlot) end
+    if equippedID and GetPickerKind(equippedID) ~= kind then equippedID = nil end -- wrong ammo for this weapon
+
+    local playerLevel = tonumber(SafeCall(UnitLevel, "player")) or 0
+    local best, bestLevel, bestPrice
+    local missingInfo = false
+    for i = 1, numItems do
+        local itemID, link = MerchantItemID(i)
+        if not itemID then
+            missingInfo = true
+        elseif GetPickerKind(itemID) == kind then
+            local name, price, quantity, numAvailable = MerchantItemInfo(i)
+            price = tonumber(price)
+            numAvailable = tonumber(numAvailable) or -1
+            if not price then
+                missingInfo = true
+            elseif numAvailable ~= 0 then
+                local entry = {
+                    index = i, itemID = itemID, price = price,
+                    name = name or GetItemDisplayName(itemID, link),
+                    batch = tonumber(quantity) or RESTOCK_STACK,
+                    available = numAvailable,
+                }
+                if equippedID then
+                    if itemID == equippedID then return entry end
+                else
+                    local reqLevel = ItemRequiredLevel(itemID)
+                    if reqLevel == nil then missingInfo = true end
+                    local level = reqLevel or 0
+                    if level <= playerLevel then
+                        if not bestLevel or level > bestLevel
+                            or (level == bestLevel and price > bestPrice) then
+                            best, bestLevel, bestPrice = entry, level, price
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if missingInfo then return nil, "LOADING" end
+    if equippedID then return nil, "NOT_SOLD", equippedID end
+    if best then return best end
+    return nil, "NONE"
+end
+
+local restockQueue = { remaining = 0 }
+local merchantOpen = false
+local restockFrame = CreateFrame("Frame")
+restockFrame:Hide()
+
+local function FinishRestock()
+    restockFrame:Hide()
+    local q = restockQueue
+    if q.bought and q.bought > 0 then
+        Chat(string.format(L.MSG_RESTOCK_BOUGHT, q.bought * q.batch, q.name, FormatMoney(q.bought * q.price)))
+        if q.limited then Chat(L.MSG_RESTOCK_LIMIT) end
+    end
+    q.remaining = 0
+end
+
+restockFrame:SetScript("OnUpdate", function(self, elapsed)
+    local q = restockQueue
+    q.wait = (q.wait or 0) - elapsed
+    if q.wait > 0 then return end
+    q.wait = BUY_INTERVAL
+    if not merchantOpen or q.remaining <= 0 then
+        FinishRestock()
+        return
+    end
+    if (tonumber(SafeCall(GetMoney)) or 0) < q.price then
+        FinishRestock()
+        return
+    end
+    SafeCall(BuyMerchantItem, q.index)
+    q.remaining = q.remaining - 1
+    q.bought = q.bought + 1
+end)
+
+-- Returns true when finished (bought, or nothing to do), false to retry
+-- because the vendor's item data hasn't loaded yet.
+local function RunAutoRestock(lastTry)
+    local db = SimpleAmmoCountDB
+    if not (db and db.restockEnabled) or not merchantOpen then return true end
+    if restockQueue.remaining > 0 then return true end
+
+    local weaponType = GetRangedWeaponType()
+    local kind, familyBit
+    if weaponType == "BOW" or weaponType == "CROSSBOW" then
+        kind, familyBit = "ARROW", BAG_FAMILY_QUIVER
+    elseif weaponType == "GUN" then
+        kind, familyBit = "BULLET", BAG_FAMILY_AMMO_POUCH
+    else
+        return true -- no bow/crossbow/gun (Thrown weapons are never bought)
+    end
+
+    local item, reason, equippedID = FindRestockItem(kind)
+    if not item then
+        if reason == "LOADING" and not lastTry then return false end
+        if reason == "NOT_SOLD" then
+            local ammoSlot = GetAmmoSlot()
+            local link = ammoSlot and SafeCall(GetInventoryItemLink, "player", ammoSlot)
+            Chat(string.format(L.MSG_RESTOCK_NOT_SOLD, GetItemDisplayName(equippedID, link)))
+        end
+        return true -- vendor has no ammo for this weapon (e.g. not an ammo vendor)
+    end
+
+    local batch = item.batch > 0 and item.batch or RESTOCK_STACK
+    local slotCapacity = tonumber((select(8, ItemInfoFull(item.itemID)))) or batch
+    local stacksPerSlot = math.max(1, math.floor(slotCapacity / batch))
+    local freeAmmoBag, freeGeneral = CountFreeBagSlots(familyBit)
+
+    local wanted
+    if db.restockFillEmpty then
+        wanted = freeAmmoBag * stacksPerSlot
+        if wanted <= 0 then
+            Chat(L.MSG_RESTOCK_NO_EMPTY)
+            return true
+        end
+    else
+        wanted = math.floor(RoundRestockAmount(db.restockAmount) / batch)
+        local room = (freeAmmoBag + freeGeneral) * stacksPerSlot
+        if wanted > room then wanted = room end
+    end
+    if item.available > 0 and wanted > item.available then wanted = item.available end
+    if wanted <= 0 then return true end
+
+    local budget = tonumber(SafeCall(GetMoney)) or 0
+    local limit = tonumber(db.restockLimit) or 0
+    local limited = false
+    if limit > 0 and limit < budget then
+        budget = limit
+        limited = true
+    end
+    local affordable = item.price > 0 and math.floor(budget / item.price) or wanted
+    local count = wanted
+    if affordable < count then
+        count = affordable
+    else
+        limited = false -- the limit didn't actually stop anything
+    end
+    if count <= 0 then
+        Chat(string.format(L.MSG_RESTOCK_CANT_AFFORD, item.name))
+        return true
+    end
+
+    restockQueue.index = item.index
+    restockQueue.name = item.name
+    restockQueue.price = item.price
+    restockQueue.batch = batch
+    restockQueue.remaining = count
+    restockQueue.bought = 0
+    restockQueue.limited = limited
+    restockQueue.wait = 0
+    restockFrame:Show()
+    return true
+end
+
+-- The vendor's item list (and item details) can still be loading when the
+-- window opens, so check a moment later and retry for a few seconds.
+local RESTOCK_RETRY_DELAY = 0.5
+local RESTOCK_MAX_TRIES = 8
+local restockDelayFrame = CreateFrame("Frame")
+restockDelayFrame:Hide()
+restockDelayFrame:SetScript("OnUpdate", function(self, elapsed)
+    self.t = (self.t or 0) - elapsed
+    if self.t > 0 then return end
+    self.tries = (self.tries or 0) + 1
+    local done = RunAutoRestock(self.tries >= RESTOCK_MAX_TRIES)
+    if done then
+        self:Hide()
+    else
+        self.t = RESTOCK_RETRY_DELAY
+    end
+end)
+
+local function OnMerchantShow()
+    merchantOpen = true
+    restockDelayFrame.t = 0.3
+    restockDelayFrame.tries = 0
+    restockDelayFrame:Show()
+end
+
+local function OnMerchantClosed()
+    merchantOpen = false
+    restockDelayFrame:Hide()
+    if restockQueue.remaining > 0 then FinishRestock() end
+end
+
+-- ---------------------------------------------------------------------
 -- Position / Lock / Size handling
 -- ---------------------------------------------------------------------
 
@@ -1267,7 +1600,7 @@ end
 -- ---------------------------------------------------------------------
 
 local optionsPanel = CreateCompatFrame("Frame", "SimpleAmmoCountOptions", UIParent)
-optionsPanel:SetWidth(380)
+optionsPanel:SetWidth(420)
 optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 550 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
 optionsPanel:Hide()
 
@@ -1319,7 +1652,10 @@ appearanceTab:Hide()
 local brokerTab = CreateTabContentFrame()
 brokerTab:Hide()
 
-local tabFrames = { generalTab, appearanceTab, brokerTab }
+local restockTab = CreateTabContentFrame()
+restockTab:Hide()
+
+local tabFrames = { generalTab, appearanceTab, brokerTab, restockTab }
 local tabButtons = {}
 
 local function SelectTab(index)
@@ -1335,8 +1671,8 @@ local function SelectTab(index)
 end
 
 local function BuildTabButtons()
-    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER }
-    local baseWidths = { 90, 90, 130 }
+    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER, L.TAB_RESTOCK }
+    local baseWidths = { 80, 90, 110, 70 }
     local prev
     for i, label in ipairs(labels) do
         local btn = CreateFrame("Button", nil, optionsPanel, "UIPanelButtonTemplate")
@@ -1362,7 +1698,7 @@ local function BuildTabButtons()
         widths[i] = tonumber(btn:GetWidth()) or baseWidths[i]
         total = total + widths[i]
     end
-    local available = 380 - 32
+    local available = 420 - 32
     if total > available then
         local scale = (available - 4 * (#tabButtons - 1)) / (total - 4 * (#tabButtons - 1))
         for i, btn in ipairs(tabButtons) do
@@ -1671,6 +2007,135 @@ local function BuildBrokerTab()
     brokerTab.RefreshValues = function()
         minimapCheck:SetChecked(not SimpleAmmoCountDB.minimap.hide)
         onScreenCheck:SetChecked(SimpleAmmoCountDB.showOnScreenIcon ~= false)
+    end
+end
+
+-- ---- Restock tab: auto-restock ammo at vendors ----
+
+local function BuildRestockTab()
+    local enableCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockCheck", restockTab, "UICheckButtonTemplate")
+    enableCheck:SetPoint("TOPLEFT", 16, -16)
+    GetGlobal(enableCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_ENABLE)
+
+    local fillCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockFillCheck", restockTab, "UICheckButtonTemplate")
+    fillCheck:SetPoint("TOPLEFT", enableCheck, "BOTTOMLEFT", 0, -10)
+    GetGlobal(fillCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_FILL)
+
+    local amountLabel = restockTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    amountLabel:SetPoint("TOPLEFT", fillCheck, "BOTTOMLEFT", 4, -18)
+    amountLabel:SetText(L.OPT_RESTOCK_AMOUNT)
+
+    local amountBox = CreateFrame("EditBox", nil, restockTab, "InputBoxTemplate")
+    amountBox:SetWidth(60)
+    amountBox:SetHeight(20)
+    amountBox:SetPoint("LEFT", amountLabel, "RIGHT", 12, 0)
+    amountBox:SetAutoFocus(false)
+    amountBox:SetNumeric(true)
+    amountBox:SetMaxLetters(5)
+
+    local amountHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    amountHint:SetPoint("TOPLEFT", amountLabel, "BOTTOMLEFT", 0, -8)
+    amountHint:SetWidth(320)
+    amountHint:SetJustifyH("LEFT")
+    amountHint:SetText(L.OPT_RESTOCK_AMOUNT_HINT)
+
+    local function SaveAmount(self)
+        local amount = RoundRestockAmount(self:GetText())
+        SimpleAmmoCountDB.restockAmount = amount
+        self:SetText(tostring(amount))
+    end
+    amountBox:SetScript("OnEnterPressed", function(self) SaveAmount(self); self:ClearFocus() end)
+    amountBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(SimpleAmmoCountDB.restockAmount)); self:ClearFocus()
+    end)
+    amountBox:SetScript("OnEditFocusLost", SaveAmount)
+
+    local limitLabel = restockTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    limitLabel:SetPoint("TOPLEFT", amountHint, "BOTTOMLEFT", 0, -20)
+    limitLabel:SetText(L.OPT_RESTOCK_LIMIT)
+
+    local function MakeCoinBox(anchor, width, maxLetters, coinTexture)
+        local box = CreateFrame("EditBox", nil, restockTab, "InputBoxTemplate")
+        box:SetWidth(width)
+        box:SetHeight(20)
+        box:SetPoint("LEFT", anchor, "RIGHT", 12, 0)
+        box:SetAutoFocus(false)
+        box:SetNumeric(true)
+        box:SetMaxLetters(maxLetters)
+        local coin = restockTab:CreateTexture(nil, "ARTWORK")
+        coin:SetWidth(13)
+        coin:SetHeight(13)
+        coin:SetPoint("LEFT", box, "RIGHT", 2, 0)
+        coin:SetTexture(coinTexture)
+        return box, coin
+    end
+    local goldBox, goldCoin = MakeCoinBox(limitLabel, 50, 5, "Interface\\MoneyFrame\\UI-GoldIcon")
+    local silverBox = MakeCoinBox(goldCoin, 26, 2, "Interface\\MoneyFrame\\UI-SilverIcon")
+
+    local function ShowLimit()
+        local limit = tonumber(SimpleAmmoCountDB.restockLimit) or 0
+        goldBox:SetText(tostring(math.floor(limit / 10000)))
+        silverBox:SetText(tostring(math.floor((limit % 10000) / 100)))
+    end
+    local function SaveLimit()
+        local gold = tonumber(goldBox:GetText()) or 0
+        local silver = tonumber(silverBox:GetText()) or 0
+        if silver > 99 then silver = 99 end
+        SimpleAmmoCountDB.restockLimit = gold * 10000 + silver * 100
+        ShowLimit()
+    end
+    for _, box in ipairs({ goldBox, silverBox }) do
+        box:SetScript("OnEnterPressed", function(self) SaveLimit(); self:ClearFocus() end)
+        box:SetScript("OnEscapePressed", function(self) ShowLimit(); self:ClearFocus() end)
+        box:SetScript("OnEditFocusLost", SaveLimit)
+    end
+
+    local limitHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    limitHint:SetPoint("TOPLEFT", limitLabel, "BOTTOMLEFT", 0, -8)
+    limitHint:SetWidth(320)
+    limitHint:SetJustifyH("LEFT")
+    limitHint:SetText(L.OPT_RESTOCK_LIMIT_HINT)
+
+    local info = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    info:SetPoint("TOPLEFT", limitHint, "BOTTOMLEFT", 0, -20)
+    info:SetWidth(320)
+    info:SetJustifyH("LEFT")
+    info:SetText(L.OPT_RESTOCK_INFO)
+
+    -- The amount box is only used when "fill empty slots" is off, and none
+    -- of the settings matter while auto-restock itself is off.
+    local function SetBoxEnabled(box, on)
+        if on then box:EnableMouse(true) else box:ClearFocus(); box:EnableMouse(false) end
+        box:SetAlpha(on and 1 or 0.4)
+    end
+    local function UpdateEnabledState()
+        local on = SimpleAmmoCountDB.restockEnabled and true or false
+        local useAmount = on and not SimpleAmmoCountDB.restockFillEmpty
+        if on then fillCheck:Enable() else fillCheck:Disable() end
+        fillCheck:SetAlpha(on and 1 or 0.5)
+        SetBoxEnabled(amountBox, useAmount)
+        amountLabel:SetAlpha(useAmount and 1 or 0.5)
+        SetBoxEnabled(goldBox, on)
+        SetBoxEnabled(silverBox, on)
+        limitLabel:SetAlpha(on and 1 or 0.5)
+    end
+
+    enableCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.restockEnabled = self:GetChecked() and true or false
+        UpdateEnabledState()
+    end)
+    fillCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.restockFillEmpty = self:GetChecked() and true or false
+        UpdateEnabledState()
+    end)
+
+    restockTab.RefreshValues = function()
+        enableCheck:SetChecked(SimpleAmmoCountDB.restockEnabled)
+        fillCheck:SetChecked(SimpleAmmoCountDB.restockFillEmpty)
+        SimpleAmmoCountDB.restockAmount = RoundRestockAmount(SimpleAmmoCountDB.restockAmount)
+        amountBox:SetText(tostring(SimpleAmmoCountDB.restockAmount))
+        ShowLimit()
+        UpdateEnabledState()
     end
 end
 
@@ -2002,6 +2467,8 @@ frame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 -- Thrown weapons use durability as their ammo; this event fires as it drops.
 -- Wrapped in pcall in case this client doesn't know the event.
 pcall(frame.RegisterEvent, frame, "UPDATE_INVENTORY_DURABILITY")
+frame:RegisterEvent("MERCHANT_SHOW")
+frame:RegisterEvent("MERCHANT_CLOSED")
 
 frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
@@ -2024,6 +2491,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         BuildGeneralTab()
         BuildAppearanceTab()
         BuildBrokerTab()
+        BuildRestockTab()
         SkinOptionsPanelAsWindow()
         SelectTab(1)
 
@@ -2044,6 +2512,10 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         RefreshAmmoMenuIfShown()
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         UpdateAmmoDisplay()
+    elseif event == "MERCHANT_SHOW" then
+        OnMerchantShow()
+    elseif event == "MERCHANT_CLOSED" then
+        OnMerchantClosed()
     end
 end)
 

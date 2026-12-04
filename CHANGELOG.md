@@ -1,5 +1,8 @@
 # SimpleAmmoCount Changelog
 
+## 1.60.1k
+- Added auto-restock on a new Restock tab. When you open a vendor it buys arrows or bullets for your bow, crossbow or gun, either filling the empty slots in your quiver/ammo pouch or buying a set amount, and stays within a spending limit you set. It buys more of your equipped ammo, or the highest-level ammo you can use if none is equipped.
+
 ## 1.60.1j
 - Added localization: Português, Español, Français, Deutsch, Italiano, Русский, 简体中文, 繁體中文 and 한국어. The addon uses your game client's language automatically.
 
