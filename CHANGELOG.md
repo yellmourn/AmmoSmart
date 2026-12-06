@@ -1,7 +1,8 @@
 # SimpleAmmoCount Changelog
 
 ## Unreleased
-- Added an option on the Restock tab to repair your Thrown weapon at vendors that can repair. When your Thrown weapon is damaged, a popup shows its durability and asks whether to repair just that weapon. Saying No won't ask again until you reopen the vendor.
+- WoW: Forever: added an option on the Restock tab to repair your Thrown weapon at vendors that can repair. When your Thrown weapon is damaged, a popup shows its durability and asks whether to repair just that weapon. Saying No won't ask again until you reopen the vendor.
+- WoW: Classic and Burning Crusade Classic: added Thrown weapon restocking on the Restock tab. Choose how many stacks to buy of the Thrown weapon you have equipped.
 
 ## 1.60.1k
 - Added auto-restock on a new Restock tab. When you open a vendor it buys arrows or bullets for your bow, crossbow or gun, either filling the empty slots in your quiver/ammo pouch or buying a set amount, and stays within a spending limit you set. It buys more of your equipped ammo, or the highest-level ammo you can use if none is equipped.

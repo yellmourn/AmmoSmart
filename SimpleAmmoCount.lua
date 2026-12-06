@@ -121,7 +121,9 @@ local DEFAULTS = {
     restockFillEmpty = true,
     restockAmount = 1000,
     restockLimit = 0, -- copper; 0 = no limit
-    thrownRepairEnabled = false,
+    restockThrownEnabled = false, -- Classic clients only
+    restockThrownStacks = 1,
+    thrownRepairEnabled = false,  -- WoW: Forever only
 }
 
 local function CopyDefaults(src, dst)
@@ -963,8 +965,9 @@ end
 -- ---------------------------------------------------------------------
 -- Auto-restock
 -- When a vendor window opens and auto-restock is on, buy Arrows (Bow,
--- Crossbow) or Bullets (Gun) for the equipped ranged weapon. Thrown
--- weapons are never bought.
+-- Crossbow) or Bullets (Gun) for the equipped ranged weapon. On the
+-- Classic clients, Thrown weapons have their own restock option (a number
+-- of stacks); on WoW: Forever they are never bought.
 --   * "Fill empty slots" on:  one vendor stack per stack that fits in the
 --     empty slots of your Quiver (arrows) or Ammo Pouch (bullets).
 --   * "Fill empty slots" off: the amount typed in the options (a multiple
@@ -1090,19 +1093,16 @@ local function ItemRequiredLevel(itemID)
     return tonumber(minLevel)
 end
 
--- Finds the vendor ammo to buy:
---   * the ammo you have equipped, if this vendor sells it;
---   * with no ammo equipped, the highest-level ammo of the right type that
+-- Finds the vendor item to buy (kind "ARROW", "BULLET" or "THROWN"):
+--   * the item you have equipped (equippedID), if this vendor sells it;
+--   * with nothing equipped, the highest-level item of that kind that
 --     you are high enough level to use.
 -- Returns the entry, or nil plus a reason ("NOT_SOLD", "NONE", "LOADING").
-local function FindRestockItem(kind)
+local function FindRestockItem(kind, equippedID)
     local numItems = tonumber(SafeCall(GetMerchantNumItems)) or 0
     if numItems == 0 then return nil, "LOADING" end
 
-    local equippedID
-    local ammoSlot = GetAmmoSlot()
-    if ammoSlot then equippedID = SafeCall(GetInventoryItemID, "player", ammoSlot) end
-    if equippedID and GetPickerKind(equippedID) ~= kind then equippedID = nil end -- wrong ammo for this weapon
+    if equippedID and GetPickerKind(equippedID) ~= kind then equippedID = nil end -- wrong kind for this weapon
 
     local playerLevel = tonumber(SafeCall(UnitLevel, "player")) or 0
     local best, bestLevel, bestPrice
@@ -1146,6 +1146,18 @@ local function FindRestockItem(kind)
     return nil, "NONE"
 end
 
+local function GetRangedSlotID()
+    return SafeCall(GetInventorySlotInfo, "RangedSlot") or 18
+end
+
+-- Purchases run one at a time (BUY_INTERVAL apart) from this queue. It
+-- counts single items, so it handles both vendor bundles (arrows/bullets
+-- come 200 per purchase) and items sold one each but bought several at a
+-- time (Thrown weapons, bought a stack per purchase).
+--   remaining   items still to buy
+--   perBuy      items per purchase
+--   useQuantity pass the count to BuyMerchantItem (items sold one each)
+--   price/batch vendor price and how many items that price buys
 local restockQueue = { remaining = 0 }
 local merchantOpen = false
 local restockFrame = CreateFrame("Frame")
@@ -1155,10 +1167,15 @@ local function FinishRestock()
     restockFrame:Hide()
     local q = restockQueue
     if q.bought and q.bought > 0 then
-        Chat(string.format(L.MSG_RESTOCK_BOUGHT, q.bought * q.batch, q.name, FormatMoney(q.bought * q.price)))
+        Chat(string.format(L.MSG_RESTOCK_BOUGHT, q.bought, q.name, FormatMoney(q.spent)))
         if q.limited then Chat(L.MSG_RESTOCK_LIMIT) end
     end
     q.remaining = 0
+end
+
+local function PurchaseCost(q, count)
+    if q.useQuantity then return math.ceil(count * q.price / q.batch - 0.0001) end
+    return q.price
 end
 
 restockFrame:SetScript("OnUpdate", function(self, elapsed)
@@ -1170,42 +1187,66 @@ restockFrame:SetScript("OnUpdate", function(self, elapsed)
         FinishRestock()
         return
     end
-    if (tonumber(SafeCall(GetMoney)) or 0) < q.price then
+    local count = math.min(q.perBuy, q.remaining)
+    local cost = PurchaseCost(q, count)
+    if (tonumber(SafeCall(GetMoney)) or 0) < cost then
         FinishRestock()
         return
     end
-    SafeCall(BuyMerchantItem, q.index)
-    q.remaining = q.remaining - 1
-    q.bought = q.bought + 1
+    if q.useQuantity then
+        SafeCall(BuyMerchantItem, q.index, count)
+    else
+        SafeCall(BuyMerchantItem, q.index)
+    end
+    q.remaining = q.remaining - count
+    q.bought = q.bought + count
+    q.spent = q.spent + cost
 end)
 
--- Returns true when finished (bought, or nothing to do), false to retry
--- because the vendor's item data hasn't loaded yet.
-local function RunAutoRestock(lastTry)
+local function StartRestockQueue(item, count, perBuy, useQuantity, batch, limited)
+    restockQueue.index = item.index
+    restockQueue.name = item.name
+    restockQueue.price = item.price
+    restockQueue.batch = batch
+    restockQueue.perBuy = perBuy
+    restockQueue.useQuantity = useQuantity
+    restockQueue.remaining = count
+    restockQueue.bought = 0
+    restockQueue.spent = 0
+    restockQueue.limited = limited
+    restockQueue.wait = 0
+    restockFrame:Show()
+end
+
+-- Money available for this visit: what you have, capped by the spending
+-- limit (0 = no limit). Second return is true when the limit is the cap.
+local function RestockBudget()
     local db = SimpleAmmoCountDB
-    if not (db and db.restockEnabled) or not merchantOpen then return true end
-    if restockQueue.remaining > 0 then return true end
+    local budget = tonumber(SafeCall(GetMoney)) or 0
+    local limit = tonumber(db.restockLimit) or 0
+    if limit > 0 and limit < budget then return limit, true end
+    return budget, false
+end
 
-    local weaponType = GetRangedWeaponType()
-    local kind, familyBit
-    if weaponType == "BOW" or weaponType == "CROSSBOW" then
-        kind, familyBit = "ARROW", BAG_FAMILY_QUIVER
-    elseif weaponType == "GUN" then
-        kind, familyBit = "BULLET", BAG_FAMILY_AMMO_POUCH
-    else
-        return true -- no bow/crossbow/gun (Thrown weapons are never bought)
+-- Shared "couldn't find it" handling. Returns true when finished, false
+-- to retry because the vendor's items are still loading.
+local function HandleRestockItemMissing(reason, equippedID, slotID, lastTry)
+    if reason == "LOADING" and not lastTry then return false end
+    if reason == "NOT_SOLD" then
+        local link = slotID and SafeCall(GetInventoryItemLink, "player", slotID)
+        Chat(string.format(L.MSG_RESTOCK_NOT_SOLD, GetItemDisplayName(equippedID, link)))
     end
+    return true -- vendor doesn't sell it (e.g. not an ammo vendor)
+end
 
-    local item, reason, equippedID = FindRestockItem(kind)
-    if not item then
-        if reason == "LOADING" and not lastTry then return false end
-        if reason == "NOT_SOLD" then
-            local ammoSlot = GetAmmoSlot()
-            local link = ammoSlot and SafeCall(GetInventoryItemLink, "player", ammoSlot)
-            Chat(string.format(L.MSG_RESTOCK_NOT_SOLD, GetItemDisplayName(equippedID, link)))
-        end
-        return true -- vendor has no ammo for this weapon (e.g. not an ammo vendor)
-    end
+-- Arrows (Bow, Crossbow) or Bullets (Gun).
+local function RunAmmoRestock(kind, familyBit, lastTry)
+    local db = SimpleAmmoCountDB
+    local ammoSlot = GetAmmoSlot()
+    local equippedID = ammoSlot and SafeCall(GetInventoryItemID, "player", ammoSlot)
+
+    local item, reason, notSoldID = FindRestockItem(kind, equippedID)
+    if not item then return HandleRestockItemMissing(reason, notSoldID, ammoSlot, lastTry) end
 
     local batch = item.batch > 0 and item.batch or RESTOCK_STACK
     local slotCapacity = tonumber((select(8, ItemInfoFull(item.itemID)))) or batch
@@ -1227,13 +1268,7 @@ local function RunAutoRestock(lastTry)
     if item.available > 0 and wanted > item.available then wanted = item.available end
     if wanted <= 0 then return true end
 
-    local budget = tonumber(SafeCall(GetMoney)) or 0
-    local limit = tonumber(db.restockLimit) or 0
-    local limited = false
-    if limit > 0 and limit < budget then
-        budget = limit
-        limited = true
-    end
+    local budget, limited = RestockBudget()
     local affordable = item.price > 0 and math.floor(budget / item.price) or wanted
     local count = wanted
     if affordable < count then
@@ -1246,15 +1281,93 @@ local function RunAutoRestock(lastTry)
         return true
     end
 
-    restockQueue.index = item.index
-    restockQueue.name = item.name
-    restockQueue.price = item.price
-    restockQueue.batch = batch
-    restockQueue.remaining = count
-    restockQueue.bought = 0
-    restockQueue.limited = limited
-    restockQueue.wait = 0
-    restockFrame:Show()
+    StartRestockQueue(item, count * batch, batch, false, batch, limited)
+    return true
+end
+
+-- Thrown weapons (Classic clients, where they are stacks): the chosen
+-- number of stacks of the equipped Thrown weapon. With the Ranged slot
+-- empty (e.g. the last stack ran out), the highest-level Thrown weapon you
+-- can use. Nothing is bought while a bow, crossbow or gun is equipped.
+local RESTOCK_THROWN_MAX_STACKS = 10
+
+local function RunThrownRestock(lastTry)
+    local db = SimpleAmmoCountDB
+    local rangedSlot = GetRangedSlotID()
+    local equippedID = SafeCall(GetInventoryItemID, "player", rangedSlot)
+    if equippedID and not IsThrownWeaponEquipped() then return true end
+
+    local item, reason, notSoldID = FindRestockItem("THROWN", equippedID)
+    if not item then return HandleRestockItemMissing(reason, notSoldID, rangedSlot, lastTry) end
+
+    local stackSize = tonumber((select(8, ItemInfoFull(item.itemID))))
+    if not stackSize then
+        if not lastTry then return false end -- item details still loading
+        return true
+    end
+    if stackSize < 1 then stackSize = 1 end
+
+    local stacks = math.floor(tonumber(db.restockThrownStacks) or 1)
+    if stacks < 1 then stacks = 1 end
+    if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
+
+    local _, freeGeneral = CountFreeBagSlots(BAG_FAMILY_QUIVER)
+    if freeGeneral <= 0 then
+        Chat(string.format(L.MSG_RESTOCK_NO_ROOM, item.name))
+        return true
+    end
+    if stacks > freeGeneral then stacks = freeGeneral end
+    local wanted = stacks * stackSize
+
+    local batch = item.batch > 0 and item.batch or 1
+    local budget, limited = RestockBudget()
+    local count, perBuy, useQuantity
+    if batch > 1 then
+        -- Sold in bundles: whole bundles only, like arrows/bullets.
+        local purchases = math.max(1, math.floor(wanted / batch))
+        if item.available > 0 and purchases > item.available then purchases = item.available end
+        local affordable = item.price > 0 and math.floor(budget / item.price) or purchases
+        if affordable < purchases then purchases = affordable else limited = false end
+        count, perBuy, useQuantity = purchases * batch, batch, false
+    else
+        -- Sold one each: buy up to a stack per purchase.
+        count = wanted
+        if item.available > 0 and count > item.available then count = item.available end
+        local affordable = item.price > 0 and math.floor(budget / item.price) or count
+        if affordable < count then count = affordable else limited = false end
+        perBuy = tonumber(SafeCall(GetMerchantItemMaxStack, item.index)) or stackSize
+        if perBuy < 1 then perBuy = 1 end
+        if perBuy > stackSize then perBuy = stackSize end
+        useQuantity = true
+    end
+    if count <= 0 then
+        Chat(string.format(L.MSG_RESTOCK_CANT_AFFORD, item.name))
+        return true
+    end
+
+    StartRestockQueue(item, count, perBuy, useQuantity, batch, limited)
+    return true
+end
+
+-- Returns true when finished (bought, or nothing to do), false to retry
+-- because the vendor's item data hasn't loaded yet.
+local function RunAutoRestock(lastTry)
+    local db = SimpleAmmoCountDB
+    if not db or not merchantOpen then return true end
+    if restockQueue.remaining > 0 then return true end
+
+    local weaponType = GetRangedWeaponType()
+    if weaponType == "BOW" or weaponType == "CROSSBOW" then
+        if not db.restockEnabled then return true end
+        return RunAmmoRestock("ARROW", BAG_FAMILY_QUIVER, lastTry)
+    elseif weaponType == "GUN" then
+        if not db.restockEnabled then return true end
+        return RunAmmoRestock("BULLET", BAG_FAMILY_AMMO_POUCH, lastTry)
+    end
+
+    if THROWN_USES_STACK_COUNT and db.restockThrownEnabled then
+        return RunThrownRestock(lastTry)
+    end
     return true
 end
 
@@ -1282,16 +1395,12 @@ end)
 -- Thrown weapon is damaged asks once whether to repair just that weapon
 -- (the Ranged slot). "No" (or Escape) leaves it alone, and the question
 -- isn't asked again until the vendor window is closed and opened again.
--- Only weapons with durability are asked about, so on the Classic clients
--- (where Thrown weapons are stacks) it never comes up.
+-- WoW: Forever only: on the Classic clients Thrown weapons are stacks and
+-- are restocked instead (see RunThrownRestock).
 -- ---------------------------------------------------------------------
 
 local REPAIR_POPUP = "SIMPLEAMMOCOUNT_REPAIR_THROWN"
 local thrownRepairAsked = false -- already asked during this vendor visit
-
-local function GetRangedSlotID()
-    return SafeCall(GetInventorySlotInfo, "RangedSlot") or 18
-end
 
 -- Returns current, maximum durability when a Thrown weapon is equipped and
 -- damaged; nil otherwise.
@@ -1361,6 +1470,7 @@ end
 
 local function MaybeAskThrownRepair()
     local db = SimpleAmmoCountDB
+    if CLIENT ~= CLIENT_FOREVER then return end -- Thrown weapons only have durability there
     if not (db and db.thrownRepairEnabled) or thrownRepairAsked or not merchantOpen then return end
     if not SafeCall(CanMerchantRepair) then return end
     local current, maximum = GetDamagedThrownDurability()
@@ -1713,7 +1823,7 @@ end
 
 local optionsPanel = CreateCompatFrame("Frame", "SimpleAmmoCountOptions", UIParent)
 optionsPanel:SetWidth(420)
-optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 550 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
+optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 590 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
 optionsPanel:Hide()
 
 -- Footer on every tab: addon version and the game client it detected.
@@ -2212,28 +2322,61 @@ local function BuildRestockTab()
     info:SetPoint("TOPLEFT", limitHint, "BOTTOMLEFT", 0, -20)
     info:SetWidth(320)
     info:SetJustifyH("LEFT")
-    info:SetText(L.OPT_RESTOCK_INFO)
+    info:SetText(THROWN_USES_STACK_COUNT and L.OPT_RESTOCK_INFO_CLASSIC or L.OPT_RESTOCK_INFO)
 
-    -- Thrown weapon repair prompt. Separate from auto-restock, so it works
-    -- whether or not auto-restock is on. Hidden on the Classic clients,
-    -- where Thrown weapons are stacks without durability.
-    local repairCheck = CreateFrame("CheckButton", "SimpleAmmoCountThrownRepairCheck", restockTab, "UICheckButtonTemplate")
-    repairCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
-    GetGlobal(repairCheck:GetName() .. "Text"):SetText(L.OPT_REPAIR_THROWN)
+    -- WoW: Forever: Thrown weapon repair prompt. Classic clients: Thrown
+    -- weapon restock (they are stacks there). Both sit below the ammo
+    -- settings, and each is separate from the ammo auto-restock checkbox.
+    local repairCheck, thrownCheck, stacksLabel, stacksBox
+    if CLIENT == CLIENT_FOREVER then
+        repairCheck = CreateFrame("CheckButton", "SimpleAmmoCountThrownRepairCheck", restockTab, "UICheckButtonTemplate")
+        repairCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
+        GetGlobal(repairCheck:GetName() .. "Text"):SetText(L.OPT_REPAIR_THROWN)
 
-    local repairHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    repairHint:SetPoint("TOPLEFT", repairCheck, "BOTTOMLEFT", 4, -4)
-    repairHint:SetWidth(320)
-    repairHint:SetJustifyH("LEFT")
-    repairHint:SetText(L.OPT_REPAIR_THROWN_HINT)
+        local repairHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        repairHint:SetPoint("TOPLEFT", repairCheck, "BOTTOMLEFT", 4, -4)
+        repairHint:SetWidth(320)
+        repairHint:SetJustifyH("LEFT")
+        repairHint:SetText(L.OPT_REPAIR_THROWN_HINT)
 
-    repairCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.thrownRepairEnabled = self:GetChecked() and true or false
-    end)
+        repairCheck:SetScript("OnClick", function(self)
+            SimpleAmmoCountDB.thrownRepairEnabled = self:GetChecked() and true or false
+        end)
+    elseif THROWN_USES_STACK_COUNT then
+        thrownCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockThrownCheck", restockTab, "UICheckButtonTemplate")
+        thrownCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
+        GetGlobal(thrownCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_THROWN)
 
-    if THROWN_USES_STACK_COUNT then
-        repairCheck:Hide()
-        repairHint:Hide()
+        stacksLabel = restockTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        stacksLabel:SetPoint("TOPLEFT", thrownCheck, "BOTTOMLEFT", 4, -14)
+        stacksLabel:SetText(L.OPT_RESTOCK_THROWN_STACKS)
+
+        stacksBox = CreateFrame("EditBox", nil, restockTab, "InputBoxTemplate")
+        stacksBox:SetWidth(30)
+        stacksBox:SetHeight(20)
+        stacksBox:SetPoint("LEFT", stacksLabel, "RIGHT", 12, 0)
+        stacksBox:SetAutoFocus(false)
+        stacksBox:SetNumeric(true)
+        stacksBox:SetMaxLetters(2)
+
+        local thrownHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        thrownHint:SetPoint("TOPLEFT", stacksLabel, "BOTTOMLEFT", 0, -8)
+        thrownHint:SetWidth(320)
+        thrownHint:SetJustifyH("LEFT")
+        thrownHint:SetText(string.format(L.OPT_RESTOCK_THROWN_HINT, RESTOCK_THROWN_MAX_STACKS))
+
+        local function SaveStacks(self)
+            local stacks = math.floor(tonumber(self:GetText()) or 1)
+            if stacks < 1 then stacks = 1 end
+            if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
+            SimpleAmmoCountDB.restockThrownStacks = stacks
+            self:SetText(tostring(stacks))
+        end
+        stacksBox:SetScript("OnEnterPressed", function(self) SaveStacks(self); self:ClearFocus() end)
+        stacksBox:SetScript("OnEscapePressed", function(self)
+            self:SetText(tostring(SimpleAmmoCountDB.restockThrownStacks)); self:ClearFocus()
+        end)
+        stacksBox:SetScript("OnEditFocusLost", SaveStacks)
     end
 
     -- The amount box is only used when "fill empty slots" is off, and none
@@ -2249,9 +2392,15 @@ local function BuildRestockTab()
         fillCheck:SetAlpha(on and 1 or 0.5)
         SetBoxEnabled(amountBox, useAmount)
         amountLabel:SetAlpha(useAmount and 1 or 0.5)
-        SetBoxEnabled(goldBox, on)
-        SetBoxEnabled(silverBox, on)
-        limitLabel:SetAlpha(on and 1 or 0.5)
+        local thrownOn = thrownCheck and SimpleAmmoCountDB.restockThrownEnabled and true or false
+        if stacksBox then
+            SetBoxEnabled(stacksBox, thrownOn)
+            stacksLabel:SetAlpha(thrownOn and 1 or 0.5)
+        end
+        local limitOn = on or thrownOn -- the spending limit covers both
+        SetBoxEnabled(goldBox, limitOn)
+        SetBoxEnabled(silverBox, limitOn)
+        limitLabel:SetAlpha(limitOn and 1 or 0.5)
     end
 
     enableCheck:SetScript("OnClick", function(self)
@@ -2262,11 +2411,25 @@ local function BuildRestockTab()
         SimpleAmmoCountDB.restockFillEmpty = self:GetChecked() and true or false
         UpdateEnabledState()
     end)
+    if thrownCheck then
+        thrownCheck:SetScript("OnClick", function(self)
+            SimpleAmmoCountDB.restockThrownEnabled = self:GetChecked() and true or false
+            UpdateEnabledState()
+        end)
+    end
 
     restockTab.RefreshValues = function()
         enableCheck:SetChecked(SimpleAmmoCountDB.restockEnabled)
         fillCheck:SetChecked(SimpleAmmoCountDB.restockFillEmpty)
-        repairCheck:SetChecked(SimpleAmmoCountDB.thrownRepairEnabled)
+        if repairCheck then repairCheck:SetChecked(SimpleAmmoCountDB.thrownRepairEnabled) end
+        if thrownCheck then
+            thrownCheck:SetChecked(SimpleAmmoCountDB.restockThrownEnabled)
+            local stacks = math.floor(tonumber(SimpleAmmoCountDB.restockThrownStacks) or 1)
+            if stacks < 1 then stacks = 1 end
+            if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
+            SimpleAmmoCountDB.restockThrownStacks = stacks
+            stacksBox:SetText(tostring(stacks))
+        end
         SimpleAmmoCountDB.restockAmount = RoundRestockAmount(SimpleAmmoCountDB.restockAmount)
         amountBox:SetText(tostring(SimpleAmmoCountDB.restockAmount))
         ShowLimit()
