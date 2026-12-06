@@ -1005,6 +1005,22 @@ local function FormatMoney(copper)
     return string.format("%dc", c)
 end
 
+-- Money as text with the g, s and c letters in gold, silver and copper
+-- colors (the game's own coin colors), so 2c and 2g are easy to tell apart.
+local GOLD_LETTER = "|cffffd700g|r"
+local SILVER_LETTER = "|cffc7c7cfs|r"
+local COPPER_LETTER = "|cffeda55fc|r"
+
+local function FormatMoneyColored(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    if g > 0 then return g .. GOLD_LETTER .. " " .. s .. SILVER_LETTER .. " " .. c .. COPPER_LETTER end
+    if s > 0 then return s .. SILVER_LETTER .. " " .. c .. COPPER_LETTER end
+    return c .. COPPER_LETTER
+end
+
 local QUIVER_CLASS_ID = 11
 local QUIVER_FAMILY_BY_SUBCLASS = { [2] = BAG_FAMILY_QUIVER, [3] = BAG_FAMILY_AMMO_POUCH }
 
@@ -1569,7 +1585,7 @@ local function MaybeAskThrownRepair(lastTry)
 
     local text = L.REPAIR_THROWN_QUESTION .. "\n\n" .. string.format(L.REPAIR_THROWN_DURABILITY, current, maximum)
     if cost then
-        text = text .. "\n" .. string.format(L.REPAIR_THROWN_COST, FormatMoney(cost))
+        text = text .. "\n" .. string.format(L.REPAIR_THROWN_COST, FormatMoneyColored(cost))
     end
 
     EnsureRepairPopup()
