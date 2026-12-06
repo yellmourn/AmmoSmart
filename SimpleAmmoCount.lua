@@ -121,6 +121,7 @@ local DEFAULTS = {
     restockFillEmpty = true,
     restockAmount = 1000,
     restockLimit = 0, -- copper; 0 = no limit
+    thrownRepairEnabled = false,
 }
 
 local function CopyDefaults(src, dst)
@@ -1275,15 +1276,126 @@ restockDelayFrame:SetScript("OnUpdate", function(self, elapsed)
     end
 end)
 
+-- ---------------------------------------------------------------------
+-- Thrown weapon repair
+-- With the option on, opening a vendor that can repair while the equipped
+-- Thrown weapon is damaged asks once whether to repair just that weapon
+-- (the Ranged slot). "No" (or Escape) leaves it alone, and the question
+-- isn't asked again until the vendor window is closed and opened again.
+-- Only weapons with durability are asked about, so on the Classic clients
+-- (where Thrown weapons are stacks) it never comes up.
+-- ---------------------------------------------------------------------
+
+local REPAIR_POPUP = "SIMPLEAMMOCOUNT_REPAIR_THROWN"
+local thrownRepairAsked = false -- already asked during this vendor visit
+
+local function GetRangedSlotID()
+    return SafeCall(GetInventorySlotInfo, "RangedSlot") or 18
+end
+
+-- Returns current, maximum durability when a Thrown weapon is equipped and
+-- damaged; nil otherwise.
+local function GetDamagedThrownDurability()
+    if not IsThrownWeaponEquipped() then return nil end
+    local current, maximum = SafeCall(GetInventoryItemDurability, GetRangedSlotID())
+    current, maximum = tonumber(current), tonumber(maximum)
+    if not current or not maximum or maximum <= 0 or current >= maximum then return nil end
+    return math.floor(current + 0.5), math.floor(maximum + 0.5)
+end
+
+-- Repair cost of the Ranged slot item, read from a tooltip (the third
+-- return of SetInventoryItem). nil if this client doesn't report it.
+local function GetThrownRepairCost()
+    scanTooltip:SetOwner(UIParent, "ANCHOR_NONE")
+    local _, _, cost = SafeCall(scanTooltip.SetInventoryItem, scanTooltip, "player", GetRangedSlotID())
+    scanTooltip:Hide()
+    cost = tonumber(cost)
+    if cost and cost > 0 then return cost end
+    return nil
+end
+
+local function RepairThrownWeapon()
+    if not merchantOpen or not SafeCall(CanMerchantRepair) then return end
+    if not GetDamagedThrownDurability() then return end
+    if not (ShowRepairCursor and PickupInventoryItem) then return end
+
+    local cost = GetThrownRepairCost()
+    if cost and cost > (tonumber(SafeCall(GetMoney)) or 0) then
+        Chat(L.MSG_REPAIR_THROWN_CANT_AFFORD)
+        return
+    end
+
+    -- Clicking an item while the repair cursor is active repairs only that
+    -- item, the same as using the vendor's single-item repair button.
+    local wasInRepairMode = InRepairMode and SafeCall(InRepairMode)
+    if not wasInRepairMode then SafeCall(ShowRepairCursor) end
+    if InRepairMode and not SafeCall(InRepairMode) then return end
+    SafeCall(PickupInventoryItem, GetRangedSlotID())
+    if not wasInRepairMode then SafeCall(HideRepairCursor) end
+    -- Safety net: if the click picked the weapon up instead, put it back.
+    if CursorHasItem and SafeCall(CursorHasItem) then
+        SafeCall(ClearCursor)
+        return
+    end
+
+    if cost then Chat(string.format(L.MSG_REPAIR_THROWN_DONE, FormatMoney(cost))) end
+end
+
+local function EnsureRepairPopup()
+    if not StaticPopupDialogs or StaticPopupDialogs[REPAIR_POPUP] then return end
+    StaticPopupDialogs[REPAIR_POPUP] = {
+        text = "%s",
+        button1 = YES or "Yes",
+        button2 = NO or "No",
+        OnAccept = function() RepairThrownWeapon() end,
+        timeout = 0,
+        whileDead = false,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+end
+
+local function HideRepairPopup()
+    if StaticPopup_Hide then SafeCall(StaticPopup_Hide, REPAIR_POPUP) end
+end
+
+local function MaybeAskThrownRepair()
+    local db = SimpleAmmoCountDB
+    if not (db and db.thrownRepairEnabled) or thrownRepairAsked or not merchantOpen then return end
+    if not SafeCall(CanMerchantRepair) then return end
+    local current, maximum = GetDamagedThrownDurability()
+    if not current or not StaticPopup_Show then return end
+
+    local text = L.REPAIR_THROWN_QUESTION .. "\n\n" .. string.format(L.REPAIR_THROWN_DURABILITY, current, maximum)
+    local cost = GetThrownRepairCost()
+    if cost then
+        text = text .. "\n" .. string.format(L.REPAIR_THROWN_COST, FormatMoney(cost))
+    end
+
+    EnsureRepairPopup()
+    thrownRepairAsked = true
+    SafeCall(StaticPopup_Show, REPAIR_POPUP, text)
+end
+
+-- If the weapon gets repaired some other way (e.g. the vendor's Repair All)
+-- while the question is up, close it.
+local function OnDurabilityChangedForRepair()
+    if merchantOpen and not GetDamagedThrownDurability() then HideRepairPopup() end
+end
+
 local function OnMerchantShow()
     merchantOpen = true
+    thrownRepairAsked = false
     restockDelayFrame.t = 0.3
     restockDelayFrame.tries = 0
     restockDelayFrame:Show()
+    MaybeAskThrownRepair()
 end
 
 local function OnMerchantClosed()
     merchantOpen = false
+    thrownRepairAsked = false
+    HideRepairPopup()
     restockDelayFrame:Hide()
     if restockQueue.remaining > 0 then FinishRestock() end
 end
@@ -2102,6 +2214,28 @@ local function BuildRestockTab()
     info:SetJustifyH("LEFT")
     info:SetText(L.OPT_RESTOCK_INFO)
 
+    -- Thrown weapon repair prompt. Separate from auto-restock, so it works
+    -- whether or not auto-restock is on. Hidden on the Classic clients,
+    -- where Thrown weapons are stacks without durability.
+    local repairCheck = CreateFrame("CheckButton", "SimpleAmmoCountThrownRepairCheck", restockTab, "UICheckButtonTemplate")
+    repairCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
+    GetGlobal(repairCheck:GetName() .. "Text"):SetText(L.OPT_REPAIR_THROWN)
+
+    local repairHint = restockTab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    repairHint:SetPoint("TOPLEFT", repairCheck, "BOTTOMLEFT", 4, -4)
+    repairHint:SetWidth(320)
+    repairHint:SetJustifyH("LEFT")
+    repairHint:SetText(L.OPT_REPAIR_THROWN_HINT)
+
+    repairCheck:SetScript("OnClick", function(self)
+        SimpleAmmoCountDB.thrownRepairEnabled = self:GetChecked() and true or false
+    end)
+
+    if THROWN_USES_STACK_COUNT then
+        repairCheck:Hide()
+        repairHint:Hide()
+    end
+
     -- The amount box is only used when "fill empty slots" is off, and none
     -- of the settings matter while auto-restock itself is off.
     local function SetBoxEnabled(box, on)
@@ -2132,6 +2266,7 @@ local function BuildRestockTab()
     restockTab.RefreshValues = function()
         enableCheck:SetChecked(SimpleAmmoCountDB.restockEnabled)
         fillCheck:SetChecked(SimpleAmmoCountDB.restockFillEmpty)
+        repairCheck:SetChecked(SimpleAmmoCountDB.thrownRepairEnabled)
         SimpleAmmoCountDB.restockAmount = RoundRestockAmount(SimpleAmmoCountDB.restockAmount)
         amountBox:SetText(tostring(SimpleAmmoCountDB.restockAmount))
         ShowLimit()
@@ -2512,6 +2647,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         RefreshAmmoMenuIfShown()
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         UpdateAmmoDisplay()
+        OnDurabilityChangedForRepair()
     elseif event == "MERCHANT_SHOW" then
         OnMerchantShow()
     elseif event == "MERCHANT_CLOSED" then
