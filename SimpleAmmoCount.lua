@@ -1412,16 +1412,31 @@ local function GetDamagedThrownDurability()
     return math.floor(current + 0.5), math.floor(maximum + 0.5)
 end
 
--- Repair costs read from item tooltips (SetInventoryItem returns
--- hasItem, hasCooldown, repairCost; SetBagItem returns hasCooldown,
--- repairCost). These can be the full price, before any reputation
--- discount, so they are only used to find the Thrown weapon's share.
-local function TooltipRepairCost(method, ...)
+-- Repair cost of one item (equipped slot, or bag + slot). Newer clients
+-- give it in C_TooltipInfo data (repairCost); older ones return it from
+-- the tooltip Set call. This can be the full price, before any reputation
+-- discount, so it is only used to find the Thrown weapon's share.
+-- Returns 0 when there is nothing to repair or the cost can't be read.
+local function ItemRepairCost(bagOrUnit, slot)
+    local isBag = type(bagOrUnit) == "number"
+    if C_TooltipInfo then
+        local getter = isBag and C_TooltipInfo.GetBagItem or C_TooltipInfo.GetInventoryItem
+        local data = getter and SafeCall(getter, bagOrUnit, slot)
+        if type(data) == "table" then
+            local cost = tonumber(data.repairCost)
+            if cost and cost > 0 then return cost end
+        end
+    end
     scanTooltip:SetOwner(UIParent, "ANCHOR_NONE")
-    local a, b, c = SafeCall(scanTooltip[method], scanTooltip, ...)
-    scanTooltip:Hide()
     local cost
-    if method == "SetBagItem" then cost = b else cost = c end
+    if isBag then
+        local _, c = SafeCall(scanTooltip.SetBagItem, scanTooltip, bagOrUnit, slot)
+        cost = c
+    else
+        local _, _, c = SafeCall(scanTooltip.SetInventoryItem, scanTooltip, bagOrUnit, slot)
+        cost = c
+    end
+    scanTooltip:Hide()
     cost = tonumber(cost)
     if cost and cost > 0 then return cost end
     return 0
@@ -1436,35 +1451,60 @@ local function ContainerSlotCount(bag)
     return 0
 end
 
+local function IsDamaged(current, maximum)
+    current, maximum = tonumber(current), tonumber(maximum)
+    return current and maximum and maximum > 0 and current < maximum
+end
+
+-- True when nothing but the Thrown weapon needs repairing (equipped items
+-- and bag items, the same items the vendor's Repair All covers).
+local function ThrownIsOnlyDamagedItem()
+    local rangedSlot = GetRangedSlotID()
+    for slot = 1, 19 do
+        if slot ~= rangedSlot and IsDamaged(SafeCall(GetInventoryItemDurability, slot)) then return false end
+    end
+    local bagDurability = (C_Container and C_Container.GetContainerItemDurability) or GetContainerItemDurability
+    if not bagDurability then return false end
+    for bag = 0, 4 do
+        for slot = 1, ContainerSlotCount(bag) do
+            if IsDamaged(SafeCall(bagDurability, bag, slot)) then return false end
+        end
+    end
+    return true
+end
+
 -- What this vendor charges to repair the Thrown weapon, with its
 -- reputation discount included. The vendor's Repair All total
 -- (GetRepairAllCost) already has the discount, so:
 --   * if the Thrown weapon is the only damaged item, that total is its
 --     exact price;
---   * otherwise the total is split by each item's share of the tooltip
---     prices (the discount is the same rate for every item).
--- nil if the cost can't be read.
-local function GetThrownRepairCost()
-    local thrownBase = TooltipRepairCost("SetInventoryItem", "player", GetRangedSlotID())
+--   * otherwise the total is split by each item's share of the item
+--     repair prices (the discount is the same rate for every item).
+-- nil if the cost can't be read. Until the vendor's total is available,
+-- returns nil so the caller can try again; with lastTry it falls back to
+-- the item's own repair price.
+local function GetThrownRepairCost(lastTry)
     local vendorTotal = GetRepairAllCost and tonumber((SafeCall(GetRepairAllCost))) or 0
+    if vendorTotal > 0 and ThrownIsOnlyDamagedItem() then return vendorTotal end
+
+    local thrownBase = ItemRepairCost("player", GetRangedSlotID())
+    if thrownBase <= 0 then return nil end
     if vendorTotal <= 0 then
-        if thrownBase > 0 then return thrownBase end
+        if lastTry or not GetRepairAllCost then return thrownBase end
         return nil
     end
-    if thrownBase <= 0 then return nil end
 
-    -- Everything Repair All would fix: equipped items and bag items.
     local baseTotal = 0
     for slot = 1, 19 do
-        baseTotal = baseTotal + TooltipRepairCost("SetInventoryItem", "player", slot)
+        baseTotal = baseTotal + ItemRepairCost("player", slot)
     end
     for bag = 0, 4 do
         for slot = 1, ContainerSlotCount(bag) do
-            baseTotal = baseTotal + TooltipRepairCost("SetBagItem", bag, slot)
+            baseTotal = baseTotal + ItemRepairCost(bag, slot)
         end
     end
 
-    if baseTotal <= thrownBase then return vendorTotal end -- only damaged item
+    if baseTotal <= thrownBase then return vendorTotal end
     return math.max(1, math.floor(thrownBase * vendorTotal / baseTotal + 0.5))
 end
 
@@ -1473,7 +1513,7 @@ local function RepairThrownWeapon()
     if not GetDamagedThrownDurability() then return end
     if not (ShowRepairCursor and PickupInventoryItem) then return end
 
-    local cost = GetThrownRepairCost()
+    local cost = GetThrownRepairCost(true)
     if cost and cost > (tonumber(SafeCall(GetMoney)) or 0) then
         Chat(L.MSG_REPAIR_THROWN_CANT_AFFORD)
         return
@@ -1513,7 +1553,10 @@ local function HideRepairPopup()
     if StaticPopup_Hide then SafeCall(StaticPopup_Hide, REPAIR_POPUP) end
 end
 
-local function MaybeAskThrownRepair()
+-- Returns false to retry when the repair cost isn't readable yet (the
+-- vendor's repair data can still be loading as the window opens); with
+-- lastTry it shows the question anyway.
+local function MaybeAskThrownRepair(lastTry)
     local db = SimpleAmmoCountDB
     if CLIENT ~= CLIENT_FOREVER then return end -- Thrown weapons only have durability there
     if not (db and db.thrownRepairEnabled) or thrownRepairAsked or not merchantOpen then return end
@@ -1521,8 +1564,10 @@ local function MaybeAskThrownRepair()
     local current, maximum = GetDamagedThrownDurability()
     if not current or not StaticPopup_Show then return end
 
+    local cost = GetThrownRepairCost(lastTry)
+    if not cost and not lastTry then return false end
+
     local text = L.REPAIR_THROWN_QUESTION .. "\n\n" .. string.format(L.REPAIR_THROWN_DURABILITY, current, maximum)
-    local cost = GetThrownRepairCost()
     if cost then
         text = text .. "\n" .. string.format(L.REPAIR_THROWN_COST, FormatMoney(cost))
     end
@@ -1531,6 +1576,22 @@ local function MaybeAskThrownRepair()
     thrownRepairAsked = true
     SafeCall(StaticPopup_Show, REPAIR_POPUP, text)
 end
+
+-- Asks shortly after the vendor opens, retrying a few times while the
+-- repair cost isn't available yet.
+local REPAIR_ASK_TRIES = 6
+local repairAskFrame = CreateFrame("Frame")
+repairAskFrame:Hide()
+repairAskFrame:SetScript("OnUpdate", function(self, elapsed)
+    self.t = self.t - elapsed
+    if self.t > 0 then return end
+    self.tries = self.tries + 1
+    if MaybeAskThrownRepair(self.tries >= REPAIR_ASK_TRIES) == false then
+        self.t = 0.25
+    else
+        self:Hide()
+    end
+end)
 
 -- If the weapon gets repaired some other way (e.g. the vendor's Repair All)
 -- while the question is up, close it.
@@ -1544,12 +1605,15 @@ local function OnMerchantShow()
     restockDelayFrame.t = 0.3
     restockDelayFrame.tries = 0
     restockDelayFrame:Show()
-    MaybeAskThrownRepair()
+    repairAskFrame.t = 0.2
+    repairAskFrame.tries = 0
+    repairAskFrame:Show()
 end
 
 local function OnMerchantClosed()
     merchantOpen = false
     thrownRepairAsked = false
+    repairAskFrame:Hide()
     HideRepairPopup()
     restockDelayFrame:Hide()
     if restockQueue.remaining > 0 then FinishRestock() end
