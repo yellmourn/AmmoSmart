@@ -991,22 +991,9 @@ local function RoundRestockAmount(value)
     return amount
 end
 
-local function FormatMoney(copper)
-    copper = math.floor(tonumber(copper) or 0)
-    if GetCoinTextureString then
-        local ok, text = pcall(GetCoinTextureString, copper)
-        if ok and text then return text end
-    end
-    local g = math.floor(copper / 10000)
-    local s = math.floor((copper % 10000) / 100)
-    local c = copper % 100
-    if g > 0 then return string.format("%dg %ds %dc", g, s, c) end
-    if s > 0 then return string.format("%ds %dc", s, c) end
-    return string.format("%dc", c)
-end
-
 -- Money as text with the g, s and c letters in gold, silver and copper
 -- colors (the game's own coin colors), so 2c and 2g are easy to tell apart.
+-- Used for the repair popup and the chat messages.
 local GOLD_LETTER = "|cffffd700g|r"
 local SILVER_LETTER = "|cffc7c7cfs|r"
 local COPPER_LETTER = "|cffeda55fc|r"
@@ -1183,7 +1170,7 @@ local function FinishRestock()
     restockFrame:Hide()
     local q = restockQueue
     if q.bought and q.bought > 0 then
-        Chat(string.format(L.MSG_RESTOCK_BOUGHT, q.bought, q.name, FormatMoney(q.spent)))
+        Chat(string.format(L.MSG_RESTOCK_BOUGHT, q.bought, q.name, FormatMoneyColored(q.spent)))
         if q.limited then Chat(L.MSG_RESTOCK_LIMIT) end
     end
     q.remaining = 0
@@ -1548,7 +1535,7 @@ local function RepairThrownWeapon()
         return
     end
 
-    if cost then Chat(string.format(L.MSG_REPAIR_THROWN_DONE, FormatMoney(cost))) end
+    if cost then Chat(string.format(L.MSG_REPAIR_THROWN_DONE, FormatMoneyColored(cost))) end
 end
 
 local function EnsureRepairPopup()
