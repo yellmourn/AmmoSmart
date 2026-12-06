@@ -1,7 +1,7 @@
 # SimpleAmmoCount Changelog
 
 ## Unreleased
-- WoW: Forever: added an option on the Restock tab to repair your Thrown weapon at vendors that can repair. When your Thrown weapon is damaged, a popup shows its durability and asks whether to repair just that weapon. Saying No won't ask again until you reopen the vendor.
+- WoW: Forever: added an option on the Restock tab to repair your Thrown weapon at vendors that can repair. When your Thrown weapon is damaged, a popup shows its durability and that vendor's repair cost (with any reputation discount) and asks whether to repair just that weapon. Saying No won't ask again until you reopen the vendor.
 - WoW: Classic and Burning Crusade Classic: added Thrown weapon restocking on the Restock tab. Choose how many stacks to buy of the Thrown weapon you have equipped.
 
 ## 1.60.1k

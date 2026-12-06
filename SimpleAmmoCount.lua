@@ -1412,15 +1412,60 @@ local function GetDamagedThrownDurability()
     return math.floor(current + 0.5), math.floor(maximum + 0.5)
 end
 
--- Repair cost of the Ranged slot item, read from a tooltip (the third
--- return of SetInventoryItem). nil if this client doesn't report it.
-local function GetThrownRepairCost()
+-- Repair costs read from item tooltips (SetInventoryItem returns
+-- hasItem, hasCooldown, repairCost; SetBagItem returns hasCooldown,
+-- repairCost). These can be the full price, before any reputation
+-- discount, so they are only used to find the Thrown weapon's share.
+local function TooltipRepairCost(method, ...)
     scanTooltip:SetOwner(UIParent, "ANCHOR_NONE")
-    local _, _, cost = SafeCall(scanTooltip.SetInventoryItem, scanTooltip, "player", GetRangedSlotID())
+    local a, b, c = SafeCall(scanTooltip[method], scanTooltip, ...)
     scanTooltip:Hide()
+    local cost
+    if method == "SetBagItem" then cost = b else cost = c end
     cost = tonumber(cost)
     if cost and cost > 0 then return cost end
-    return nil
+    return 0
+end
+
+local function ContainerSlotCount(bag)
+    if C_Container and C_Container.GetContainerNumSlots then
+        local n = SafeCall(C_Container.GetContainerNumSlots, bag)
+        if n then return tonumber(n) or 0 end
+    end
+    if GetContainerNumSlots then return tonumber(SafeCall(GetContainerNumSlots, bag)) or 0 end
+    return 0
+end
+
+-- What this vendor charges to repair the Thrown weapon, with its
+-- reputation discount included. The vendor's Repair All total
+-- (GetRepairAllCost) already has the discount, so:
+--   * if the Thrown weapon is the only damaged item, that total is its
+--     exact price;
+--   * otherwise the total is split by each item's share of the tooltip
+--     prices (the discount is the same rate for every item).
+-- nil if the cost can't be read.
+local function GetThrownRepairCost()
+    local thrownBase = TooltipRepairCost("SetInventoryItem", "player", GetRangedSlotID())
+    local vendorTotal = GetRepairAllCost and tonumber((SafeCall(GetRepairAllCost))) or 0
+    if vendorTotal <= 0 then
+        if thrownBase > 0 then return thrownBase end
+        return nil
+    end
+    if thrownBase <= 0 then return nil end
+
+    -- Everything Repair All would fix: equipped items and bag items.
+    local baseTotal = 0
+    for slot = 1, 19 do
+        baseTotal = baseTotal + TooltipRepairCost("SetInventoryItem", "player", slot)
+    end
+    for bag = 0, 4 do
+        for slot = 1, ContainerSlotCount(bag) do
+            baseTotal = baseTotal + TooltipRepairCost("SetBagItem", bag, slot)
+        end
+    end
+
+    if baseTotal <= thrownBase then return vendorTotal end -- only damaged item
+    return math.max(1, math.floor(thrownBase * vendorTotal / baseTotal + 0.5))
 end
 
 local function RepairThrownWeapon()
