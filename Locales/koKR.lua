@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: 한국어.
+-- AmmoSmart localization: 한국어.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "버전 %s   |   클라이언트: %s"
 L.TAB_GENERAL = "일반"
 L.TAB_APPEARANCE = "모양"
 L.TAB_BROKER = "Broker / 미니맵"
-L.OPTIONS_TITLE = "SimpleAmmoCount 옵션"
+L.OPTIONS_TITLE = "AmmoSmart 옵션"
 L.OPT_LOCK = "아이콘 위치 잠금"
 L.OPT_LOW_COLOR = "탄약이 부족하면 글자 색 변경"
 L.OPT_LOW_THRESHOLD = "탄약 부족 기준"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "현재: %d"
 L.OPT_CURRENT_PX = "현재: %d px"
 L.OPT_ONLY_LOW = "부족하거나 없을 때만 아이콘 표시"
 L.OPT_RESET = "위치 초기화"
-L.OPT_TIP = "팁: 잠금을 해제하면 탄약 아이콘을 클릭하고 화면 어디로든 끌어 놓을 수 있습니다. 대화창에서 /sac lock 또는 /sac unlock 명령으로도 할 수 있습니다."
+L.OPT_TIP = "팁: 잠금을 해제하면 탄약 아이콘을 클릭하고 화면 어디로든 끌어 놓을 수 있습니다. 대화창에서 /as lock 또는 /as unlock 명령으로도 할 수 있습니다."
 L.OPT_ICON_SIZE = "아이콘 크기"
 L.OPT_CUSTOM_ICON = "사용자 지정 아이콘:"
 L.OPT_DROP_HINT = "아이템을 여기로 끌어놓기"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "일반 글자 색:"
 L.OPT_LOW_AMMO_COLOR = "탄약 부족 시 글자 색:"
 L.OPT_SHOW_MINIMAP = "미니맵 버튼 표시"
 L.OPT_SHOW_ONSCREEN = "화면 아이콘 표시"
-L.OPT_BROKER_INFO = "SimpleAmmoCount는 DataBroker 데이터 소스도 등록합니다. DataBroker 표시 애드온(Titan Panel, Bazooka, ChocolateBar 등)을 사용한다면 그곳에 추가하여 화면 아이콘 대신 또는 함께 아이콘과 탄약 수를 표시할 수 있습니다."
+L.OPT_BROKER_INFO = "AmmoSmart는 DataBroker 데이터 소스도 등록합니다. DataBroker 표시 애드온(Titan Panel, Bazooka, ChocolateBar 등)을 사용한다면 그곳에 추가하여 화면 아이콘 대신 또는 함께 아이콘과 탄약 수를 표시할 수 있습니다."
 L.TAB_RESTOCK = "재구매"
 L.OPT_RESTOCK_ENABLE = "상인에게서 탄약 자동 재구매"
 L.OPT_RESTOCK_FILL = "화살통 / 탄약 주머니의 빈 칸 채우기"

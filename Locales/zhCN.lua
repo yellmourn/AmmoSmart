@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: 简体中文.
+-- AmmoSmart localization: 简体中文.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "版本 %s   |   客户端：%s"
 L.TAB_GENERAL = "常规"
 L.TAB_APPEARANCE = "外观"
 L.TAB_BROKER = "Broker / 小地图"
-L.OPTIONS_TITLE = "SimpleAmmoCount 选项"
+L.OPTIONS_TITLE = "AmmoSmart 选项"
 L.OPT_LOCK = "锁定图标位置"
 L.OPT_LOW_COLOR = "弹药不足时改变文字颜色"
 L.OPT_LOW_THRESHOLD = "弹药不足阈值"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "当前：%d"
 L.OPT_CURRENT_PX = "当前：%d 像素"
 L.OPT_ONLY_LOW = "仅在不足或耗尽时显示图标"
 L.OPT_RESET = "重置位置"
-L.OPT_TIP = "提示：解锁后，可点击并拖动弹药图标到屏幕任意位置。也可在聊天栏使用 /sac lock 或 /sac unlock 作为快捷方式。"
+L.OPT_TIP = "提示：解锁后，可点击并拖动弹药图标到屏幕任意位置。也可在聊天栏使用 /as lock 或 /as unlock 作为快捷方式。"
 L.OPT_ICON_SIZE = "图标大小"
 L.OPT_CUSTOM_ICON = "自定义图标："
 L.OPT_DROP_HINT = "将物品拖到此处"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "正常文字颜色："
 L.OPT_LOW_AMMO_COLOR = "弹药不足文字颜色："
 L.OPT_SHOW_MINIMAP = "显示小地图按钮"
 L.OPT_SHOW_ONSCREEN = "显示屏幕图标"
-L.OPT_BROKER_INFO = "SimpleAmmoCount 同时注册了 DataBroker 数据源。如果你使用 DataBroker 显示插件（Titan Panel、Bazooka、ChocolateBar 或类似插件），可以在其中添加它，以在该显示中显示图标和弹药数量，代替屏幕图标或与其并用。"
+L.OPT_BROKER_INFO = "AmmoSmart 同时注册了 DataBroker 数据源。如果你使用 DataBroker 显示插件（Titan Panel、Bazooka、ChocolateBar 或类似插件），可以在其中添加它，以在该显示中显示图标和弹药数量，代替屏幕图标或与其并用。"
 L.TAB_RESTOCK = "补货"
 L.OPT_RESTOCK_ENABLE = "在商人处自动补充弹药"
 L.OPT_RESTOCK_FILL = "填满箭袋/弹药袋的空格"

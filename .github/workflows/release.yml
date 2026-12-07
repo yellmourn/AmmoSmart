@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - SimpleAmmoCount.toc
+      - AmmoSmart.toc
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -20,12 +20,12 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Read version from SimpleAmmoCount.toc
+      - name: Read version from AmmoSmart.toc
         id: version
         run: |
-          VERSION=$(grep -m1 '^## Version:' SimpleAmmoCount.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r' | xargs)
+          VERSION=$(grep -m1 '^## Version:' AmmoSmart.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r' | xargs)
           if [ -z "$VERSION" ]; then
-            echo "No '## Version:' line found in SimpleAmmoCount.toc" >&2
+            echo "No '## Version:' line found in AmmoSmart.toc" >&2
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -49,11 +49,11 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          mkdir -p build/SimpleAmmoCount
-          git archive HEAD | tar -x -C build/SimpleAmmoCount
-          rm -rf build/SimpleAmmoCount/.github
+          mkdir -p build/AmmoSmart
+          git archive HEAD | tar -x -C build/AmmoSmart
+          rm -rf build/AmmoSmart/.github
           cd build
-          zip -rq "SimpleAmmoCount-$VERSION.zip" SimpleAmmoCount
+          zip -rq "AmmoSmart-$VERSION.zip" AmmoSmart
 
       - name: Get release notes from CHANGELOG.md
         if: steps.check.outputs.exists == 'false'
@@ -80,7 +80,7 @@ jobs:
           case "$VERSION" in
             *alpha*|*beta*) PRERELEASE="--prerelease" ;;
           esac
-          gh release create "v$VERSION" "build/SimpleAmmoCount-$VERSION.zip" \
+          gh release create "v$VERSION" "build/AmmoSmart-$VERSION.zip" \
             --target "$GITHUB_SHA" \
             --title "Release $VERSION" \
             --notes-file build/notes.md \

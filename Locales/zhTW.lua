@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: 繁體中文.
+-- AmmoSmart localization: 繁體中文.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "版本 %s   |   用戶端：%s"
 L.TAB_GENERAL = "一般"
 L.TAB_APPEARANCE = "外觀"
 L.TAB_BROKER = "Broker / 小地圖"
-L.OPTIONS_TITLE = "SimpleAmmoCount 選項"
+L.OPTIONS_TITLE = "AmmoSmart 選項"
 L.OPT_LOCK = "鎖定圖示位置"
 L.OPT_LOW_COLOR = "彈藥不足時變更文字顏色"
 L.OPT_LOW_THRESHOLD = "彈藥不足門檻"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "目前：%d"
 L.OPT_CURRENT_PX = "目前：%d 像素"
 L.OPT_ONLY_LOW = "僅在不足或耗盡時顯示圖示"
 L.OPT_RESET = "重設位置"
-L.OPT_TIP = "提示：解除鎖定後，可點擊並拖曳彈藥圖示到畫面任意位置。也可在聊天視窗使用 /sac lock 或 /sac unlock 作為快捷方式。"
+L.OPT_TIP = "提示：解除鎖定後，可點擊並拖曳彈藥圖示到畫面任意位置。也可在聊天視窗使用 /as lock 或 /as unlock 作為快捷方式。"
 L.OPT_ICON_SIZE = "圖示大小"
 L.OPT_CUSTOM_ICON = "自訂圖示："
 L.OPT_DROP_HINT = "將物品拖曳到此"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "一般文字顏色："
 L.OPT_LOW_AMMO_COLOR = "彈藥不足文字顏色："
 L.OPT_SHOW_MINIMAP = "顯示小地圖按鈕"
 L.OPT_SHOW_ONSCREEN = "顯示畫面圖示"
-L.OPT_BROKER_INFO = "SimpleAmmoCount 同時註冊了 DataBroker 資料來源。如果你使用 DataBroker 顯示插件（Titan Panel、Bazooka、ChocolateBar 或類似插件），可以在其中加入它，以在該顯示中顯示圖示與彈藥數量，取代畫面圖示或與其並用。"
+L.OPT_BROKER_INFO = "AmmoSmart 同時註冊了 DataBroker 資料來源。如果你使用 DataBroker 顯示插件（Titan Panel、Bazooka、ChocolateBar 或類似插件），可以在其中加入它，以在該顯示中顯示圖示與彈藥數量，取代畫面圖示或與其並用。"
 L.TAB_RESTOCK = "補貨"
 L.OPT_RESTOCK_ENABLE = "在商人處自動補充彈藥"
 L.OPT_RESTOCK_FILL = "填滿箭袋/彈藥袋的空格"

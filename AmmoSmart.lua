@@ -1,16 +1,16 @@
 --[[
-    SimpleAmmoCount
+    AmmoSmart
     Shows the icon of your currently equipped Quiver/Ammo Pouch (or a default
     quiver icon if you have none equipped) along with a text count of how
     many Arrows/Bullets you currently have.
 
     Slash commands:
-        /sac            - toggle the options panel
-        /sac lock       - lock the icon in place
-        /sac unlock     - unlock the icon so it can be dragged
+        /as            - toggle the options panel
+        /as lock       - lock the icon in place
+        /as unlock     - unlock the icon so it can be dragged
 ]]
 
-local ADDON_NAME = "SimpleAmmoCount"
+local ADDON_NAME = "AmmoSmart"
 
 -- Localized text. The files in Locales/ fill ns.L (English first, then the
 -- player's language on top of it). A key missing from every file falls back
@@ -26,7 +26,7 @@ local clientLocale = (GetLocale and GetLocale()) or "enUS"
 local IS_ENGLISH_LOCALE = (clientLocale == "enUS" or clientLocale == "enGB")
 
 local function Chat(message)
-    DEFAULT_CHAT_FRAME:AddMessage("SimpleAmmoCount: " .. message)
+    DEFAULT_CHAT_FRAME:AddMessage("AmmoSmart: " .. message)
 end
 
 -- Ammo classes only: bail out before creating any frames, events, slash
@@ -142,7 +142,7 @@ end
 -- Main Frame (the on-screen icon)
 -- ---------------------------------------------------------------------
 
-local frame = CreateFrame("Button", "SimpleAmmoCountFrame", UIParent)
+local frame = CreateFrame("Button", "AmmoSmartFrame", UIParent)
 frame:SetFrameStrata("MEDIUM")
 frame:SetMovable(true)
 frame:RegisterForDrag("LeftButton")
@@ -235,7 +235,7 @@ local DEFAULT_ICON = "Interface\\Icons\\INV_Misc_Ammo_Quiver_02"
 -- These are hardcoded texture paths rather than resolved via
 -- GetIconFromItemID, since these specific items are very unlikely to be
 -- in a player's bags (unlike the Sharp Arrow default), and the item-info
--- API this client would otherwise need is unavailable (per /sac debug).
+-- API this client would otherwise need is unavailable (per /as debug).
 local ICON_OUT_QUIVER = "Interface\\Icons\\INV_Misc_Quiver_10"       -- Medium Quiver (134410) - Bow/Crossbow
 local ICON_OUT_POUCH  = "Interface\\Icons\\INV_Misc_Ammo_Bullet_01" -- Small Ammo Pouch (133581) - Gun
 local ICON_NO_WEAPON  = "Interface\\Icons\\INV_Crate_07"            -- Waterlogged Toolbox (236994) - no ranged weapon equipped
@@ -243,14 +243,14 @@ local ICON_NO_WEAPON  = "Interface\\Icons\\INV_Crate_07"            -- Waterlogg
 -- ---------------------------------------------------------------------
 -- Ranged weapon type detection (for choosing the out-of-ammo icon)
 -- Reads the weapon subtype of the item in the Ranged slot (18) from the
--- item-info API (confirmed via /sac debugranged to report "Bows", "Guns",
+-- item-info API (confirmed via /as debugranged to report "Bows", "Guns",
 -- "Crossbows"). C_Item.GetItemInfoInstant is tried first since
 -- it works even when the item isn't cached yet, then C_Item.GetItemInfo
 -- (7th return = subtype). The numeric weapon subclassID is checked before
 -- the subtype text so it also works on non-English clients.
 -- ---------------------------------------------------------------------
 
-local scanTooltip = CreateFrame("GameTooltip", "SimpleAmmoCountScanTooltip", nil, "GameTooltipTemplate")
+local scanTooltip = CreateFrame("GameTooltip", "AmmoSmartScanTooltip", nil, "GameTooltipTemplate")
 scanTooltip:SetOwner(UIParent, "ANCHOR_NONE")
 
 -- Crossbow is checked before Bow since "Crossbows" contains "bow" as a
@@ -327,7 +327,7 @@ end
 -- Generic item -> icon resolution (shared by the custom-icon picker and
 -- the fixed Sharp Arrow icon used for the minimap button / broker
 -- object below). This client exposes none of the classic globals
--- (confirmed via /sac debug), so the C_Item namespace equivalents are
+-- (confirmed via /as debug), so the C_Item namespace equivalents are
 -- tried first, then the old globals kept as harmless no-op fallbacks in
 -- case a future patch restores them, then a bag scan as a last resort.
 -- ---------------------------------------------------------------------
@@ -433,13 +433,13 @@ local function ToggleOptions() end -- forward declaration, defined later
 if ldb then
     brokerObj = ldb:NewDataObject(ADDON_NAME, {
         type = "data source",
-        text = "SimpleAmmoCount",
+        text = "AmmoSmart",
         icon = GetBrokerMinimapIcon(),
         OnClick = function()
             ToggleOptions()
         end,
         OnTooltipShow = function(tooltip)
-            tooltip:AddLine("SimpleAmmoCount")
+            tooltip:AddLine("AmmoSmart")
             tooltip:AddLine(L.TOOLTIP_OPEN_OPTIONS)
         end,
     })
@@ -492,7 +492,7 @@ local ammoNeedsAttention = false -- true when ammo is at/below the threshold or 
 local optionsPanelOpen = false   -- icon stays visible while options are open so it can be positioned
 
 local function UpdateAmmoDisplay()
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
 
     -- Thrown weapon equipped (WoW: Forever; on the Classic clients Thrown weapons
     -- are counted like ammo further down): thrown weapons use their durability as their
@@ -791,7 +791,7 @@ local function CollectPickerEntries(wanted)
     return list
 end
 
-local ammoMenu = CreateFrame("Frame", "SimpleAmmoCountAmmoMenu", UIParent)
+local ammoMenu = CreateFrame("Frame", "AmmoSmartAmmoMenu", UIParent)
 ammoMenu:SetFrameStrata("DIALOG")
 ammoMenu:SetWidth(230)
 ammoMenu:SetHeight(60)
@@ -959,7 +959,7 @@ local function RefreshAmmoMenuIfShown()
 end
 
 if UISpecialFrames then
-    table.insert(UISpecialFrames, "SimpleAmmoCountAmmoMenu") -- Escape closes it
+    table.insert(UISpecialFrames, "AmmoSmartAmmoMenu") -- Escape closes it
 end
 
 -- ---------------------------------------------------------------------
@@ -1224,7 +1224,7 @@ end
 -- Money available for this visit: what you have, capped by the spending
 -- limit (0 = no limit). Second return is true when the limit is the cap.
 local function RestockBudget()
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     local budget = tonumber(SafeCall(GetMoney)) or 0
     local limit = tonumber(db.restockLimit) or 0
     if limit > 0 and limit < budget then return limit, true end
@@ -1244,7 +1244,7 @@ end
 
 -- Arrows (Bow, Crossbow) or Bullets (Gun).
 local function RunAmmoRestock(kind, familyBit, lastTry)
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     local ammoSlot = GetAmmoSlot()
     local equippedID = ammoSlot and SafeCall(GetInventoryItemID, "player", ammoSlot)
 
@@ -1295,7 +1295,7 @@ end
 local RESTOCK_THROWN_MAX_STACKS = 10
 
 local function RunThrownRestock(lastTry)
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     local rangedSlot = GetRangedSlotID()
     local equippedID = SafeCall(GetInventoryItemID, "player", rangedSlot)
     if equippedID and not IsThrownWeaponEquipped() then return true end
@@ -1355,7 +1355,7 @@ end
 -- Returns true when finished (bought, or nothing to do), false to retry
 -- because the vendor's item data hasn't loaded yet.
 local function RunAutoRestock(lastTry)
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     if not db or not merchantOpen then return true end
     if restockQueue.remaining > 0 then return true end
 
@@ -1402,7 +1402,7 @@ end)
 -- are restocked instead (see RunThrownRestock).
 -- ---------------------------------------------------------------------
 
-local REPAIR_POPUP = "SIMPLEAMMOCOUNT_REPAIR_THROWN"
+local REPAIR_POPUP = "AMMOSMART_REPAIR_THROWN"
 local thrownRepairAsked = false -- already asked during this vendor visit
 
 -- Returns current, maximum durability when a Thrown weapon is equipped and
@@ -1560,7 +1560,7 @@ end
 -- vendor's repair data can still be loading as the window opens); with
 -- lastTry it shows the question anyway.
 local function MaybeAskThrownRepair(lastTry)
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     if CLIENT ~= CLIENT_FOREVER then return end -- Thrown weapons only have durability there
     if not (db and db.thrownRepairEnabled) or thrownRepairAsked or not merchantOpen then return end
     if not SafeCall(CanMerchantRepair) then return end
@@ -1627,13 +1627,13 @@ end
 -- ---------------------------------------------------------------------
 
 local function ApplyPosition()
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     frame:ClearAllPoints()
     frame:SetPoint(unpack(db.point))
 end
 
 local function ApplyIconSize()
-    local size = SimpleAmmoCountDB.iconSize or 36
+    local size = AmmoSmartDB.iconSize or 36
     frame:SetWidth(size)
     frame:SetHeight(size)
 
@@ -1648,7 +1648,7 @@ local function ApplyIconSize()
 end
 
 local function ApplyLockState()
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     -- Mouse stays enabled either way so right-click-for-options keeps
     -- working; only dragging is gated by the lock.
     frame:EnableMouse(true)
@@ -1664,18 +1664,18 @@ local function ApplyLockState()
         frame:SetScript("OnDragStop", function(self)
             self:StopMovingOrSizing()
             local p, _, rp, x, y = self:GetPoint()
-            SimpleAmmoCountDB.point = { p, "UIParent", rp, x, y }
+            AmmoSmartDB.point = { p, "UIParent", rp, x, y }
         end)
     end
 end
 
 local function SetLocked(state)
-    SimpleAmmoCountDB.locked = state
+    AmmoSmartDB.locked = state
     ApplyLockState()
 end
 
 function ApplyOnScreenIconVisibility()
-    local db = SimpleAmmoCountDB
+    local db = AmmoSmartDB
     local show = db.showOnScreenIcon ~= false
     if show and db.onlyShowWhenLow and not ammoNeedsAttention and not optionsPanelOpen then
         show = false
@@ -1765,7 +1765,7 @@ local ICONS_PER_PAGE = ICON_COLS * ICON_ROWS
 -- Built entirely from plain frames/textures (no named template) so it
 -- doesn't depend on any particular template being registered on this
 -- hybrid client.
-local iconPicker = CreateFrame("Frame", "SimpleAmmoCountIconPicker", UIParent)
+local iconPicker = CreateFrame("Frame", "AmmoSmartIconPicker", UIParent)
 iconPicker:SetWidth(360)
 iconPicker:SetHeight(300)
 iconPicker:SetPoint("CENTER")
@@ -1805,7 +1805,7 @@ for i = 1, ICONS_PER_PAGE do
 
     btn:SetScript("OnClick", function(self)
         if self.texturePath then
-            SimpleAmmoCountDB.customIcon = self.texturePath
+            AmmoSmartDB.customIcon = self.texturePath
             UpdateAmmoDisplay()
             if iconPicker.RefreshPreview then
                 iconPicker.RefreshPreview()
@@ -1818,7 +1818,7 @@ for i = 1, ICONS_PER_PAGE do
 end
 
 -- Bag icons are used as a fallback source if the macro-icon API turns
--- out to be unavailable on this client too (per /sac debug findings).
+-- out to be unavailable on this client too (per /as debug findings).
 local function CollectBagIcons()
     local icons, seen = {}, {}
     for bag = 0, 4 do
@@ -1933,7 +1933,7 @@ end
 -- Options Panel (tabbed)
 -- ---------------------------------------------------------------------
 
-local optionsPanel = CreateCompatFrame("Frame", "SimpleAmmoCountOptions", UIParent)
+local optionsPanel = CreateCompatFrame("Frame", "AmmoSmartOptions", UIParent)
 optionsPanel:SetWidth(420)
 optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 590 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
 optionsPanel:Hide()
@@ -2048,22 +2048,22 @@ local function BuildGeneralTab()
     title:SetPoint("TOPLEFT", 16, -16)
     title:SetText(L.OPTIONS_TITLE)
 
-    local lockCheck = CreateFrame("CheckButton", "SimpleAmmoCountLockCheck", generalTab, "UICheckButtonTemplate")
+    local lockCheck = CreateFrame("CheckButton", "AmmoSmartLockCheck", generalTab, "UICheckButtonTemplate")
     lockCheck:SetPoint("TOPLEFT", 16, -16)
     GetGlobal(lockCheck:GetName() .. "Text"):SetText(L.OPT_LOCK)
     lockCheck:SetScript("OnClick", function(self)
         SetLocked(self:GetChecked() and true or false)
     end)
 
-    local lowCheck = CreateFrame("CheckButton", "SimpleAmmoCountLowCheck", generalTab, "UICheckButtonTemplate")
+    local lowCheck = CreateFrame("CheckButton", "AmmoSmartLowCheck", generalTab, "UICheckButtonTemplate")
     lowCheck:SetPoint("TOPLEFT", lockCheck, "BOTTOMLEFT", 0, -30)
     GetGlobal(lowCheck:GetName() .. "Text"):SetText(L.OPT_LOW_COLOR)
     lowCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.useLowAmmoColor = self:GetChecked() and true or false
+        AmmoSmartDB.useLowAmmoColor = self:GetChecked() and true or false
         UpdateAmmoDisplay()
     end)
 
-    local slider = CreateFrame("Slider", "SimpleAmmoCountThresholdSlider", generalTab, "OptionsSliderTemplate")
+    local slider = CreateFrame("Slider", "AmmoSmartThresholdSlider", generalTab, "OptionsSliderTemplate")
     slider:SetPoint("TOPLEFT", lowCheck, "BOTTOMLEFT", 4, -36)
     slider:SetWidth(200)
     slider:SetMinMaxValues(1, 400)
@@ -2076,7 +2076,7 @@ local function BuildGeneralTab()
     sliderValueText:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, -6)
     slider:SetScript("OnValueChanged", function(self, value)
         value = math.floor(value + 0.5)
-        SimpleAmmoCountDB.lowAmmoThreshold = value
+        AmmoSmartDB.lowAmmoThreshold = value
         sliderValueText:SetText(string.format(L.OPT_CURRENT, value))
         UpdateAmmoDisplay()
     end)
@@ -2087,7 +2087,7 @@ local function BuildGeneralTab()
     local thrownSlider, thrownValueText
     local belowSliders = sliderValueText
     if not THROWN_USES_STACK_COUNT then
-        thrownSlider = CreateFrame("Slider", "SimpleAmmoCountThrownThresholdSlider", generalTab, "OptionsSliderTemplate")
+        thrownSlider = CreateFrame("Slider", "AmmoSmartThrownThresholdSlider", generalTab, "OptionsSliderTemplate")
         thrownSlider:SetPoint("TOPLEFT", sliderValueText, "BOTTOMLEFT", 0, -34)
         thrownSlider:SetWidth(200)
         thrownSlider:SetMinMaxValues(1, 100)
@@ -2100,18 +2100,18 @@ local function BuildGeneralTab()
         thrownValueText:SetPoint("TOPLEFT", thrownSlider, "BOTTOMLEFT", 0, -6)
         thrownSlider:SetScript("OnValueChanged", function(self, value)
             value = math.floor(value + 0.5)
-            SimpleAmmoCountDB.lowThrownDurability = value
+            AmmoSmartDB.lowThrownDurability = value
             thrownValueText:SetText(string.format(L.OPT_CURRENT, value))
             UpdateAmmoDisplay()
         end)
         belowSliders = thrownValueText
     end
 
-    local onlyLowCheck = CreateFrame("CheckButton", "SimpleAmmoCountOnlyLowCheck", generalTab, "UICheckButtonTemplate")
+    local onlyLowCheck = CreateFrame("CheckButton", "AmmoSmartOnlyLowCheck", generalTab, "UICheckButtonTemplate")
     onlyLowCheck:SetPoint("TOPLEFT", belowSliders, "BOTTOMLEFT", -4, -16)
     GetGlobal(onlyLowCheck:GetName() .. "Text"):SetText(L.OPT_ONLY_LOW)
     onlyLowCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.onlyShowWhenLow = self:GetChecked() and true or false
+        AmmoSmartDB.onlyShowWhenLow = self:GetChecked() and true or false
         ApplyOnScreenIconVisibility()
     end)
 
@@ -2122,7 +2122,7 @@ local function BuildGeneralTab()
     resetBtn:SetText(L.OPT_RESET)
     FitButtonWidth(resetBtn, 140, 210)
     resetBtn:SetScript("OnClick", function()
-        SimpleAmmoCountDB.point = { "CENTER", "UIParent", "CENTER", 0, 150 }
+        AmmoSmartDB.point = { "CENTER", "UIParent", "CENTER", 0, 150 }
         ApplyPosition()
     end)
 
@@ -2133,14 +2133,14 @@ local function BuildGeneralTab()
     hint:SetText(L.OPT_TIP)
 
     generalTab.RefreshValues = function()
-        lockCheck:SetChecked(SimpleAmmoCountDB.locked)
-        lowCheck:SetChecked(SimpleAmmoCountDB.useLowAmmoColor)
-        onlyLowCheck:SetChecked(SimpleAmmoCountDB.onlyShowWhenLow)
-        slider:SetValue(SimpleAmmoCountDB.lowAmmoThreshold)
-        sliderValueText:SetText(string.format(L.OPT_CURRENT, SimpleAmmoCountDB.lowAmmoThreshold))
+        lockCheck:SetChecked(AmmoSmartDB.locked)
+        lowCheck:SetChecked(AmmoSmartDB.useLowAmmoColor)
+        onlyLowCheck:SetChecked(AmmoSmartDB.onlyShowWhenLow)
+        slider:SetValue(AmmoSmartDB.lowAmmoThreshold)
+        sliderValueText:SetText(string.format(L.OPT_CURRENT, AmmoSmartDB.lowAmmoThreshold))
         if thrownSlider then
-            thrownSlider:SetValue(SimpleAmmoCountDB.lowThrownDurability)
-            thrownValueText:SetText(string.format(L.OPT_CURRENT, SimpleAmmoCountDB.lowThrownDurability))
+            thrownSlider:SetValue(AmmoSmartDB.lowThrownDurability)
+            thrownValueText:SetText(string.format(L.OPT_CURRENT, AmmoSmartDB.lowThrownDurability))
         end
     end
 end
@@ -2148,7 +2148,7 @@ end
 -- ---- Appearance tab: icon size, custom icon picker ----
 
 local function BuildAppearanceTab()
-    local sizeSlider = CreateFrame("Slider", "SimpleAmmoCountSizeSlider", appearanceTab, "OptionsSliderTemplate")
+    local sizeSlider = CreateFrame("Slider", "AmmoSmartSizeSlider", appearanceTab, "OptionsSliderTemplate")
     sizeSlider:SetPoint("TOPLEFT", 20, -20)
     sizeSlider:SetWidth(200)
     sizeSlider:SetMinMaxValues(20, 64)
@@ -2161,7 +2161,7 @@ local function BuildAppearanceTab()
     sizeValueText:SetPoint("TOPLEFT", sizeSlider, "BOTTOMLEFT", 0, -6)
     sizeSlider:SetScript("OnValueChanged", function(self, value)
         value = math.floor(value + 0.5)
-        SimpleAmmoCountDB.iconSize = value
+        AmmoSmartDB.iconSize = value
         sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, value))
         ApplyIconSize()
     end)
@@ -2202,7 +2202,7 @@ local function BuildAppearanceTab()
     -- as the primary path here, with the others as fallback.
     local function ApplyCustomIcon(icon)
         if not icon then return end
-        SimpleAmmoCountDB.customIcon = icon
+        AmmoSmartDB.customIcon = icon
         UpdateAmmoDisplay()
         previewTex:SetTexture(icon)
     end
@@ -2265,7 +2265,7 @@ local function BuildAppearanceTab()
     autoBtn:SetText(L.OPT_AUTO_ICON)
     FitButtonWidth(autoBtn, 160, 190)
     autoBtn:SetScript("OnClick", function()
-        SimpleAmmoCountDB.customIcon = nil
+        AmmoSmartDB.customIcon = nil
         UpdateAmmoDisplay()
         previewTex:SetTexture(nil)
     end)
@@ -2280,29 +2280,29 @@ local function BuildAppearanceTab()
     -- fixed absolute coordinates, so they can never overlap anything
     -- above no matter how tall its label/value text ends up being.
     local normalLabel = MakeColorSwatch(appearanceTab, L.OPT_NORMAL_COLOR, hint, "BOTTOMLEFT", 0, -24,
-        function() return SimpleAmmoCountDB.textColor end,
+        function() return AmmoSmartDB.textColor end,
         function(r, g, b)
-            SimpleAmmoCountDB.textColor.r = r
-            SimpleAmmoCountDB.textColor.g = g
-            SimpleAmmoCountDB.textColor.b = b
+            AmmoSmartDB.textColor.r = r
+            AmmoSmartDB.textColor.g = g
+            AmmoSmartDB.textColor.b = b
         end)
 
     local lowLabel = MakeColorSwatch(appearanceTab, L.OPT_LOW_AMMO_COLOR, normalLabel, "BOTTOMLEFT", 0, -20,
-        function() return SimpleAmmoCountDB.lowAmmoColor end,
+        function() return AmmoSmartDB.lowAmmoColor end,
         function(r, g, b)
-            SimpleAmmoCountDB.lowAmmoColor.r = r
-            SimpleAmmoCountDB.lowAmmoColor.g = g
-            SimpleAmmoCountDB.lowAmmoColor.b = b
+            AmmoSmartDB.lowAmmoColor.r = r
+            AmmoSmartDB.lowAmmoColor.g = g
+            AmmoSmartDB.lowAmmoColor.b = b
         end)
 
     iconPicker.RefreshPreview = function()
-        previewTex:SetTexture(SimpleAmmoCountDB.customIcon)
+        previewTex:SetTexture(AmmoSmartDB.customIcon)
     end
 
     appearanceTab.RefreshValues = function()
-        sizeSlider:SetValue(SimpleAmmoCountDB.iconSize)
-        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, SimpleAmmoCountDB.iconSize))
-        previewTex:SetTexture(SimpleAmmoCountDB.customIcon)
+        sizeSlider:SetValue(AmmoSmartDB.iconSize)
+        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, AmmoSmartDB.iconSize))
+        previewTex:SetTexture(AmmoSmartDB.customIcon)
     end
 end
 
@@ -2310,13 +2310,13 @@ end
 
 
 local function BuildBrokerTab()
-    local minimapCheck = CreateFrame("CheckButton", "SimpleAmmoCountMinimapCheck", brokerTab, "UICheckButtonTemplate")
+    local minimapCheck = CreateFrame("CheckButton", "AmmoSmartMinimapCheck", brokerTab, "UICheckButtonTemplate")
     minimapCheck:SetPoint("TOPLEFT", 20, -20)
     GetGlobal(minimapCheck:GetName() .. "Text"):SetText(L.OPT_SHOW_MINIMAP)
     minimapCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.minimap.hide = not self:GetChecked()
+        AmmoSmartDB.minimap.hide = not self:GetChecked()
         if dbicon and brokerObj then
-            if SimpleAmmoCountDB.minimap.hide then
+            if AmmoSmartDB.minimap.hide then
                 dbicon:Hide(ADDON_NAME)
             else
                 dbicon:Show(ADDON_NAME)
@@ -2324,11 +2324,11 @@ local function BuildBrokerTab()
         end
     end)
 
-    local onScreenCheck = CreateFrame("CheckButton", "SimpleAmmoCountOnScreenCheck", brokerTab, "UICheckButtonTemplate")
+    local onScreenCheck = CreateFrame("CheckButton", "AmmoSmartOnScreenCheck", brokerTab, "UICheckButtonTemplate")
     onScreenCheck:SetPoint("TOPLEFT", minimapCheck, "BOTTOMLEFT", 0, -10)
     GetGlobal(onScreenCheck:GetName() .. "Text"):SetText(L.OPT_SHOW_ONSCREEN)
     onScreenCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.showOnScreenIcon = self:GetChecked() and true or false
+        AmmoSmartDB.showOnScreenIcon = self:GetChecked() and true or false
         ApplyOnScreenIconVisibility()
     end)
 
@@ -2339,19 +2339,19 @@ local function BuildBrokerTab()
     info:SetText(L.OPT_BROKER_INFO)
 
     brokerTab.RefreshValues = function()
-        minimapCheck:SetChecked(not SimpleAmmoCountDB.minimap.hide)
-        onScreenCheck:SetChecked(SimpleAmmoCountDB.showOnScreenIcon ~= false)
+        minimapCheck:SetChecked(not AmmoSmartDB.minimap.hide)
+        onScreenCheck:SetChecked(AmmoSmartDB.showOnScreenIcon ~= false)
     end
 end
 
 -- ---- Restock tab: auto-restock ammo at vendors ----
 
 local function BuildRestockTab()
-    local enableCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockCheck", restockTab, "UICheckButtonTemplate")
+    local enableCheck = CreateFrame("CheckButton", "AmmoSmartRestockCheck", restockTab, "UICheckButtonTemplate")
     enableCheck:SetPoint("TOPLEFT", 16, -16)
     GetGlobal(enableCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_ENABLE)
 
-    local fillCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockFillCheck", restockTab, "UICheckButtonTemplate")
+    local fillCheck = CreateFrame("CheckButton", "AmmoSmartRestockFillCheck", restockTab, "UICheckButtonTemplate")
     fillCheck:SetPoint("TOPLEFT", enableCheck, "BOTTOMLEFT", 0, -10)
     GetGlobal(fillCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_FILL)
 
@@ -2375,12 +2375,12 @@ local function BuildRestockTab()
 
     local function SaveAmount(self)
         local amount = RoundRestockAmount(self:GetText())
-        SimpleAmmoCountDB.restockAmount = amount
+        AmmoSmartDB.restockAmount = amount
         self:SetText(tostring(amount))
     end
     amountBox:SetScript("OnEnterPressed", function(self) SaveAmount(self); self:ClearFocus() end)
     amountBox:SetScript("OnEscapePressed", function(self)
-        self:SetText(tostring(SimpleAmmoCountDB.restockAmount)); self:ClearFocus()
+        self:SetText(tostring(AmmoSmartDB.restockAmount)); self:ClearFocus()
     end)
     amountBox:SetScript("OnEditFocusLost", SaveAmount)
 
@@ -2407,7 +2407,7 @@ local function BuildRestockTab()
     local silverBox = MakeCoinBox(goldCoin, 26, 2, "Interface\\MoneyFrame\\UI-SilverIcon")
 
     local function ShowLimit()
-        local limit = tonumber(SimpleAmmoCountDB.restockLimit) or 0
+        local limit = tonumber(AmmoSmartDB.restockLimit) or 0
         goldBox:SetText(tostring(math.floor(limit / 10000)))
         silverBox:SetText(tostring(math.floor((limit % 10000) / 100)))
     end
@@ -2415,7 +2415,7 @@ local function BuildRestockTab()
         local gold = tonumber(goldBox:GetText()) or 0
         local silver = tonumber(silverBox:GetText()) or 0
         if silver > 99 then silver = 99 end
-        SimpleAmmoCountDB.restockLimit = gold * 10000 + silver * 100
+        AmmoSmartDB.restockLimit = gold * 10000 + silver * 100
         ShowLimit()
     end
     for _, box in ipairs({ goldBox, silverBox }) do
@@ -2441,7 +2441,7 @@ local function BuildRestockTab()
     -- settings, and each is separate from the ammo auto-restock checkbox.
     local repairCheck, thrownCheck, stacksLabel, stacksBox
     if CLIENT == CLIENT_FOREVER then
-        repairCheck = CreateFrame("CheckButton", "SimpleAmmoCountThrownRepairCheck", restockTab, "UICheckButtonTemplate")
+        repairCheck = CreateFrame("CheckButton", "AmmoSmartThrownRepairCheck", restockTab, "UICheckButtonTemplate")
         repairCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
         GetGlobal(repairCheck:GetName() .. "Text"):SetText(L.OPT_REPAIR_THROWN)
 
@@ -2452,10 +2452,10 @@ local function BuildRestockTab()
         repairHint:SetText(L.OPT_REPAIR_THROWN_HINT)
 
         repairCheck:SetScript("OnClick", function(self)
-            SimpleAmmoCountDB.thrownRepairEnabled = self:GetChecked() and true or false
+            AmmoSmartDB.thrownRepairEnabled = self:GetChecked() and true or false
         end)
     elseif THROWN_USES_STACK_COUNT then
-        thrownCheck = CreateFrame("CheckButton", "SimpleAmmoCountRestockThrownCheck", restockTab, "UICheckButtonTemplate")
+        thrownCheck = CreateFrame("CheckButton", "AmmoSmartRestockThrownCheck", restockTab, "UICheckButtonTemplate")
         thrownCheck:SetPoint("TOPLEFT", info, "BOTTOMLEFT", -4, -20)
         GetGlobal(thrownCheck:GetName() .. "Text"):SetText(L.OPT_RESTOCK_THROWN)
 
@@ -2481,12 +2481,12 @@ local function BuildRestockTab()
             local stacks = math.floor(tonumber(self:GetText()) or 1)
             if stacks < 1 then stacks = 1 end
             if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
-            SimpleAmmoCountDB.restockThrownStacks = stacks
+            AmmoSmartDB.restockThrownStacks = stacks
             self:SetText(tostring(stacks))
         end
         stacksBox:SetScript("OnEnterPressed", function(self) SaveStacks(self); self:ClearFocus() end)
         stacksBox:SetScript("OnEscapePressed", function(self)
-            self:SetText(tostring(SimpleAmmoCountDB.restockThrownStacks)); self:ClearFocus()
+            self:SetText(tostring(AmmoSmartDB.restockThrownStacks)); self:ClearFocus()
         end)
         stacksBox:SetScript("OnEditFocusLost", SaveStacks)
     end
@@ -2498,13 +2498,13 @@ local function BuildRestockTab()
         box:SetAlpha(on and 1 or 0.4)
     end
     local function UpdateEnabledState()
-        local on = SimpleAmmoCountDB.restockEnabled and true or false
-        local useAmount = on and not SimpleAmmoCountDB.restockFillEmpty
+        local on = AmmoSmartDB.restockEnabled and true or false
+        local useAmount = on and not AmmoSmartDB.restockFillEmpty
         if on then fillCheck:Enable() else fillCheck:Disable() end
         fillCheck:SetAlpha(on and 1 or 0.5)
         SetBoxEnabled(amountBox, useAmount)
         amountLabel:SetAlpha(useAmount and 1 or 0.5)
-        local thrownOn = thrownCheck and SimpleAmmoCountDB.restockThrownEnabled and true or false
+        local thrownOn = thrownCheck and AmmoSmartDB.restockThrownEnabled and true or false
         if stacksBox then
             SetBoxEnabled(stacksBox, thrownOn)
             stacksLabel:SetAlpha(thrownOn and 1 or 0.5)
@@ -2516,34 +2516,34 @@ local function BuildRestockTab()
     end
 
     enableCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.restockEnabled = self:GetChecked() and true or false
+        AmmoSmartDB.restockEnabled = self:GetChecked() and true or false
         UpdateEnabledState()
     end)
     fillCheck:SetScript("OnClick", function(self)
-        SimpleAmmoCountDB.restockFillEmpty = self:GetChecked() and true or false
+        AmmoSmartDB.restockFillEmpty = self:GetChecked() and true or false
         UpdateEnabledState()
     end)
     if thrownCheck then
         thrownCheck:SetScript("OnClick", function(self)
-            SimpleAmmoCountDB.restockThrownEnabled = self:GetChecked() and true or false
+            AmmoSmartDB.restockThrownEnabled = self:GetChecked() and true or false
             UpdateEnabledState()
         end)
     end
 
     restockTab.RefreshValues = function()
-        enableCheck:SetChecked(SimpleAmmoCountDB.restockEnabled)
-        fillCheck:SetChecked(SimpleAmmoCountDB.restockFillEmpty)
-        if repairCheck then repairCheck:SetChecked(SimpleAmmoCountDB.thrownRepairEnabled) end
+        enableCheck:SetChecked(AmmoSmartDB.restockEnabled)
+        fillCheck:SetChecked(AmmoSmartDB.restockFillEmpty)
+        if repairCheck then repairCheck:SetChecked(AmmoSmartDB.thrownRepairEnabled) end
         if thrownCheck then
-            thrownCheck:SetChecked(SimpleAmmoCountDB.restockThrownEnabled)
-            local stacks = math.floor(tonumber(SimpleAmmoCountDB.restockThrownStacks) or 1)
+            thrownCheck:SetChecked(AmmoSmartDB.restockThrownEnabled)
+            local stacks = math.floor(tonumber(AmmoSmartDB.restockThrownStacks) or 1)
             if stacks < 1 then stacks = 1 end
             if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
-            SimpleAmmoCountDB.restockThrownStacks = stacks
+            AmmoSmartDB.restockThrownStacks = stacks
             stacksBox:SetText(tostring(stacks))
         end
-        SimpleAmmoCountDB.restockAmount = RoundRestockAmount(SimpleAmmoCountDB.restockAmount)
-        amountBox:SetText(tostring(SimpleAmmoCountDB.restockAmount))
+        AmmoSmartDB.restockAmount = RoundRestockAmount(AmmoSmartDB.restockAmount)
+        amountBox:SetText(tostring(AmmoSmartDB.restockAmount))
         ShowLimit()
         UpdateEnabledState()
     end
@@ -2605,7 +2605,7 @@ end
 local function CreateMinimapButton()
     if not (dbicon and brokerObj) then return end
     if not dbicon:IsRegistered(ADDON_NAME) then
-        dbicon:Register(ADDON_NAME, brokerObj, SimpleAmmoCountDB.minimap)
+        dbicon:Register(ADDON_NAME, brokerObj, AmmoSmartDB.minimap)
     end
 end
 
@@ -2650,7 +2650,7 @@ local function RunDiagnostics(itemIDStr)
 
     local id = tonumber(itemIDStr)
     if not id then
-        PrintDiag("No item ID given - skipping item-icon checks. Use /sac debug <itemID>.")
+        PrintDiag("No item ID given - skipping item-icon checks. Use /as debug <itemID>.")
         return
     end
 
@@ -2843,8 +2843,8 @@ end
 -- Slash commands
 -- ---------------------------------------------------------------------
 
-SLASH_SIMPLEAMMOCOUNT1 = "/sac"
-SlashCmdList["SIMPLEAMMOCOUNT"] = function(msg)
+SLASH_AMMOSMART1 = "/as"
+SlashCmdList["AMMOSMART"] = function(msg)
     msg = msg or ""
     local lower = string.lower(msg)
     if lower == "lock" then
@@ -2884,14 +2884,14 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         -- Older versions stored the minimap button position as "angle";
         -- LibDBIcon uses "minimapPos" (same degrees), so carry it over.
-        if SimpleAmmoCountDB and type(SimpleAmmoCountDB.minimap) == "table" then
-            local mm = SimpleAmmoCountDB.minimap
+        if AmmoSmartDB and type(AmmoSmartDB.minimap) == "table" then
+            local mm = AmmoSmartDB.minimap
             if mm.angle and mm.minimapPos == nil then
                 mm.minimapPos = mm.angle
             end
             mm.angle = nil
         end
-        SimpleAmmoCountDB = CopyDefaults(DEFAULTS, SimpleAmmoCountDB)
+        AmmoSmartDB = CopyDefaults(DEFAULTS, AmmoSmartDB)
         ApplyPosition()
         ApplyIconSize()
         ApplyLockState()
@@ -2944,7 +2944,7 @@ end)
 
 frame:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine("SimpleAmmoCount")
+    GameTooltip:AddLine("AmmoSmart")
     GameTooltip:AddLine(L.TOOLTIP_CHOOSE_AMMO, 1, 1, 1)
     GameTooltip:AddLine(L.TOOLTIP_OPTIONS, 1, 1, 1)
     GameTooltip:Show()

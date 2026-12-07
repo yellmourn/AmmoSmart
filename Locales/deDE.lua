@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Deutsch.
+-- AmmoSmart localization: Deutsch.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Version %s   |   Client: %s"
 L.TAB_GENERAL = "Allgemein"
 L.TAB_APPEARANCE = "Darstellung"
 L.TAB_BROKER = "Broker / Minikarte"
-L.OPTIONS_TITLE = "SimpleAmmoCount Optionen"
+L.OPTIONS_TITLE = "AmmoSmart Optionen"
 L.OPT_LOCK = "Symbolposition sperren"
 L.OPT_LOW_COLOR = "Textfarbe ändern bei wenig Munition"
 L.OPT_LOW_THRESHOLD = "Schwelle für wenig Munition"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Aktuell: %d"
 L.OPT_CURRENT_PX = "Aktuell: %d px"
 L.OPT_ONLY_LOW = "Symbol nur bei wenig/leer zeigen"
 L.OPT_RESET = "Position zurücksetzen"
-L.OPT_TIP = "Tipp: Bei entsperrtem Symbol kannst du es per Klicken und Ziehen überall auf dem Bildschirm platzieren. /sac lock und /sac unlock im Chat sind eine Abkürzung."
+L.OPT_TIP = "Tipp: Bei entsperrtem Symbol kannst du es per Klicken und Ziehen überall auf dem Bildschirm platzieren. /as lock und /as unlock im Chat sind eine Abkürzung."
 L.OPT_ICON_SIZE = "Symbolgröße"
 L.OPT_CUSTOM_ICON = "Eigenes Symbol:"
 L.OPT_DROP_HINT = "Gegenstand hierher ziehen"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Normale Textfarbe:"
 L.OPT_LOW_AMMO_COLOR = "Textfarbe bei wenig Munition:"
 L.OPT_SHOW_MINIMAP = "Minikartenknopf anzeigen"
 L.OPT_SHOW_ONSCREEN = "Symbol auf dem Bildschirm anzeigen"
-L.OPT_BROKER_INFO = "SimpleAmmoCount registriert außerdem eine DataBroker-Datenquelle. Wenn du ein DataBroker-Anzeige-Addon (Titan Panel, Bazooka, ChocolateBar o. Ä.) nutzt, kannst du sie dort hinzufügen, um Symbol und Munitionsanzahl in dieser Anzeige statt des Bildschirmsymbols oder zusätzlich dazu anzuzeigen."
+L.OPT_BROKER_INFO = "AmmoSmart registriert außerdem eine DataBroker-Datenquelle. Wenn du ein DataBroker-Anzeige-Addon (Titan Panel, Bazooka, ChocolateBar o. Ä.) nutzt, kannst du sie dort hinzufügen, um Symbol und Munitionsanzahl in dieser Anzeige statt des Bildschirmsymbols oder zusätzlich dazu anzuzeigen."
 L.TAB_RESTOCK = "Nachkauf"
 L.OPT_RESTOCK_ENABLE = "Munition bei Händlern automatisch nachkaufen"
 L.OPT_RESTOCK_FILL = "Leere Plätze im Köcher / Munitionsbeutel füllen"

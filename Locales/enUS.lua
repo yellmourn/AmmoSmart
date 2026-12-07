@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: English (default).
+-- AmmoSmart localization: English (default).
 -- Every key used by the addon is defined here. The other files in this
 -- folder replace these values when the game client uses their language;
 -- any key a translation lacks falls back to the English text below.
@@ -35,7 +35,7 @@ L.FOOTER = "Version %s   |   Client: %s"
 L.TAB_GENERAL = "General"
 L.TAB_APPEARANCE = "Appearance"
 L.TAB_BROKER = "Broker / Minimap"
-L.OPTIONS_TITLE = "SimpleAmmoCount Options"
+L.OPTIONS_TITLE = "AmmoSmart Options"
 L.OPT_LOCK = "Lock icon position"
 L.OPT_LOW_COLOR = "Change text color when ammo is low"
 L.OPT_LOW_THRESHOLD = "Low Ammo Threshold"
@@ -44,7 +44,7 @@ L.OPT_CURRENT = "Current: %d"
 L.OPT_CURRENT_PX = "Current: %d px"
 L.OPT_ONLY_LOW = "Only show icon when low or out"
 L.OPT_RESET = "Reset Position"
-L.OPT_TIP = "Tip: while unlocked, click and drag the ammo icon anywhere on screen. Use /sac lock or /sac unlock from chat as a shortcut."
+L.OPT_TIP = "Tip: while unlocked, click and drag the ammo icon anywhere on screen. Use /as lock or /as unlock from chat as a shortcut."
 L.OPT_ICON_SIZE = "Icon Size"
 L.OPT_CUSTOM_ICON = "Custom icon:"
 L.OPT_DROP_HINT = "Drag an item here"
@@ -56,7 +56,7 @@ L.OPT_NORMAL_COLOR = "Normal text color:"
 L.OPT_LOW_AMMO_COLOR = "Low ammo text color:"
 L.OPT_SHOW_MINIMAP = "Show minimap button"
 L.OPT_SHOW_ONSCREEN = "Show on-screen icon"
-L.OPT_BROKER_INFO = "SimpleAmmoCount also registers a DataBroker data source. If you use a DataBroker display addon (Titan Panel, Bazooka, ChocolateBar, or similar), you can add it there to show the icon and ammo count in that display instead of - or alongside - the on-screen icon."
+L.OPT_BROKER_INFO = "AmmoSmart also registers a DataBroker data source. If you use a DataBroker display addon (Titan Panel, Bazooka, ChocolateBar, or similar), you can add it there to show the icon and ammo count in that display instead of - or alongside - the on-screen icon."
 L.TAB_RESTOCK = "Restock"
 L.OPT_RESTOCK_ENABLE = "Auto-restock ammo at vendors"
 L.OPT_RESTOCK_FILL = "Fill empty quiver / ammo pouch slots"

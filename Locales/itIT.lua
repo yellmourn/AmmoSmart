@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Italiano.
+-- AmmoSmart localization: Italiano.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Versione %s   |   Client: %s"
 L.TAB_GENERAL = "Generale"
 L.TAB_APPEARANCE = "Aspetto"
 L.TAB_BROKER = "Broker / Minimappa"
-L.OPTIONS_TITLE = "Opzioni di SimpleAmmoCount"
+L.OPTIONS_TITLE = "Opzioni di AmmoSmart"
 L.OPT_LOCK = "Blocca la posizione dell'icona"
 L.OPT_LOW_COLOR = "Cambia colore se munizioni basse"
 L.OPT_LOW_THRESHOLD = "Soglia munizioni basse"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Attuale: %d"
 L.OPT_CURRENT_PX = "Attuale: %d px"
 L.OPT_ONLY_LOW = "Mostra icona solo se basse o finite"
 L.OPT_RESET = "Reimposta posizione"
-L.OPT_TIP = "Suggerimento: con l'icona sbloccata, clicca e trascinala ovunque sullo schermo. Usa /sac lock o /sac unlock in chat come scorciatoia."
+L.OPT_TIP = "Suggerimento: con l'icona sbloccata, clicca e trascinala ovunque sullo schermo. Usa /as lock o /as unlock in chat come scorciatoia."
 L.OPT_ICON_SIZE = "Dimensione icona"
 L.OPT_CUSTOM_ICON = "Icona personalizzata:"
 L.OPT_DROP_HINT = "Trascina un oggetto qui"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Colore normale del testo:"
 L.OPT_LOW_AMMO_COLOR = "Colore testo munizioni basse:"
 L.OPT_SHOW_MINIMAP = "Mostra pulsante minimappa"
 L.OPT_SHOW_ONSCREEN = "Mostra icona sullo schermo"
-L.OPT_BROKER_INFO = "SimpleAmmoCount registra anche una fonte dati DataBroker. Se usi un addon di visualizzazione DataBroker (Titan Panel, Bazooka, ChocolateBar o simili), puoi aggiungerla lì per mostrare l'icona e il numero di munizioni in quella visualizzazione, al posto dell'icona sullo schermo o insieme ad essa."
+L.OPT_BROKER_INFO = "AmmoSmart registra anche una fonte dati DataBroker. Se usi un addon di visualizzazione DataBroker (Titan Panel, Bazooka, ChocolateBar o simili), puoi aggiungerla lì per mostrare l'icona e il numero di munizioni in quella visualizzazione, al posto dell'icona sullo schermo o insieme ad essa."
 L.TAB_RESTOCK = "Rifornim."
 L.OPT_RESTOCK_ENABLE = "Rifornisci automaticamente le munizioni dai mercanti"
 L.OPT_RESTOCK_FILL = "Riempi gli spazi vuoti di faretra / borsello"

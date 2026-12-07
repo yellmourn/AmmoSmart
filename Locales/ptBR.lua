@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Português (Brasil).
+-- AmmoSmart localization: Português (Brasil).
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Versão %s   |   Cliente: %s"
 L.TAB_GENERAL = "Geral"
 L.TAB_APPEARANCE = "Aparência"
 L.TAB_BROKER = "Broker / Minimapa"
-L.OPTIONS_TITLE = "Opções do SimpleAmmoCount"
+L.OPTIONS_TITLE = "Opções do AmmoSmart"
 L.OPT_LOCK = "Travar posição do ícone"
 L.OPT_LOW_COLOR = "Mudar a cor do texto com pouca munição"
 L.OPT_LOW_THRESHOLD = "Limite de pouca munição"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Atual: %d"
 L.OPT_CURRENT_PX = "Atual: %d px"
 L.OPT_ONLY_LOW = "Mostrar ícone só se baixo ou vazio"
 L.OPT_RESET = "Redefinir posição"
-L.OPT_TIP = "Dica: com o ícone destravado, clique e arraste-o para qualquer lugar da tela. Use /sac lock ou /sac unlock no chat como atalho."
+L.OPT_TIP = "Dica: com o ícone destravado, clique e arraste-o para qualquer lugar da tela. Use /as lock ou /as unlock no chat como atalho."
 L.OPT_ICON_SIZE = "Tamanho do ícone"
 L.OPT_CUSTOM_ICON = "Ícone personalizado:"
 L.OPT_DROP_HINT = "Arraste um item aqui"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Cor normal do texto:"
 L.OPT_LOW_AMMO_COLOR = "Cor do texto com pouca munição:"
 L.OPT_SHOW_MINIMAP = "Mostrar botão do minimapa"
 L.OPT_SHOW_ONSCREEN = "Mostrar ícone na tela"
-L.OPT_BROKER_INFO = "O SimpleAmmoCount também registra uma fonte de dados DataBroker. Se você usa um addon de exibição DataBroker (Titan Panel, Bazooka, ChocolateBar ou similar), pode adicioná-lo lá para mostrar o ícone e a quantidade de munição nessa exibição, no lugar do ícone na tela ou junto com ele."
+L.OPT_BROKER_INFO = "O AmmoSmart também registra uma fonte de dados DataBroker. Se você usa um addon de exibição DataBroker (Titan Panel, Bazooka, ChocolateBar ou similar), pode adicioná-lo lá para mostrar o ícone e a quantidade de munição nessa exibição, no lugar do ícone na tela ou junto com ele."
 L.TAB_RESTOCK = "Reabastecer"
 L.OPT_RESTOCK_ENABLE = "Reabastecer munição automaticamente nos vendedores"
 L.OPT_RESTOCK_FILL = "Preencher espaços vazios da aljava / bolsa de munição"

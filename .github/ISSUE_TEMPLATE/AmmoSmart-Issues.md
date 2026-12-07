@@ -1,6 +1,6 @@
 ---
-name: SimpleAmmoCount Issues
-about: SimpleAmmoCount Issues
+name: AmmoSmart Issues
+about: AmmoSmart Issues
 title: "[BUG]"
 labels: bug
 assignees: yellmourn

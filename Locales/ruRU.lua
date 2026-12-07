@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Русский.
+-- AmmoSmart localization: Русский.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Версия %s   |   Клиент: %s"
 L.TAB_GENERAL = "Общие"
 L.TAB_APPEARANCE = "Вид"
 L.TAB_BROKER = "Broker / Миникарта"
-L.OPTIONS_TITLE = "Настройки SimpleAmmoCount"
+L.OPTIONS_TITLE = "Настройки AmmoSmart"
 L.OPT_LOCK = "Закрепить значок"
 L.OPT_LOW_COLOR = "Менять цвет текста при малом запасе"
 L.OPT_LOW_THRESHOLD = "Порог малого запаса"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Сейчас: %d"
 L.OPT_CURRENT_PX = "Сейчас: %d пикс."
 L.OPT_ONLY_LOW = "Показывать значок при малом запасе"
 L.OPT_RESET = "Сбросить положение"
-L.OPT_TIP = "Совет: если значок не закреплён, перетащите его в любое место экрана. Быстрые команды в чате: /sac lock и /sac unlock."
+L.OPT_TIP = "Совет: если значок не закреплён, перетащите его в любое место экрана. Быстрые команды в чате: /as lock и /as unlock."
 L.OPT_ICON_SIZE = "Размер значка"
 L.OPT_CUSTOM_ICON = "Свой значок:"
 L.OPT_DROP_HINT = "Перетащите предмет сюда"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Обычный цвет текста:"
 L.OPT_LOW_AMMO_COLOR = "Цвет текста при малом запасе:"
 L.OPT_SHOW_MINIMAP = "Кнопка у миникарты"
 L.OPT_SHOW_ONSCREEN = "Значок на экране"
-L.OPT_BROKER_INFO = "SimpleAmmoCount также регистрирует источник данных DataBroker. Если вы используете аддон для отображения DataBroker (Titan Panel, Bazooka, ChocolateBar и т. п.), можете добавить его туда, чтобы показывать значок и количество боеприпасов в этом аддоне вместо значка на экране или вместе с ним."
+L.OPT_BROKER_INFO = "AmmoSmart также регистрирует источник данных DataBroker. Если вы используете аддон для отображения DataBroker (Titan Panel, Bazooka, ChocolateBar и т. п.), можете добавить его туда, чтобы показывать значок и количество боеприпасов в этом аддоне вместо значка на экране или вместе с ним."
 L.TAB_RESTOCK = "Закупка"
 L.OPT_RESTOCK_ENABLE = "Автоматически докупать боеприпасы у торговцев"
 L.OPT_RESTOCK_FILL = "Заполнять пустые ячейки колчана / подсумка"

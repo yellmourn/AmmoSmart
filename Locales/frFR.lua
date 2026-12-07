@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Français.
+-- AmmoSmart localization: Français.
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Version %s   |   Client : %s"
 L.TAB_GENERAL = "Général"
 L.TAB_APPEARANCE = "Apparence"
 L.TAB_BROKER = "Broker / Minicarte"
-L.OPTIONS_TITLE = "Options de SimpleAmmoCount"
+L.OPTIONS_TITLE = "Options de AmmoSmart"
 L.OPT_LOCK = "Verrouiller la position de l'icône"
 L.OPT_LOW_COLOR = "Changer la couleur si munitions basses"
 L.OPT_LOW_THRESHOLD = "Seuil de munitions basses"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Actuel : %d"
 L.OPT_CURRENT_PX = "Actuel : %d px"
 L.OPT_ONLY_LOW = "Afficher l'icône si bas ou épuisé"
 L.OPT_RESET = "Réinitialiser la position"
-L.OPT_TIP = "Astuce : icône déverrouillée, cliquez et faites-la glisser n'importe où à l'écran. Utilisez /sac lock ou /sac unlock dans le chat comme raccourci."
+L.OPT_TIP = "Astuce : icône déverrouillée, cliquez et faites-la glisser n'importe où à l'écran. Utilisez /as lock ou /as unlock dans le chat comme raccourci."
 L.OPT_ICON_SIZE = "Taille de l'icône"
 L.OPT_CUSTOM_ICON = "Icône personnalisée :"
 L.OPT_DROP_HINT = "Glissez un objet ici"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Couleur normale du texte :"
 L.OPT_LOW_AMMO_COLOR = "Couleur du texte (munitions basses) :"
 L.OPT_SHOW_MINIMAP = "Afficher le bouton de la minicarte"
 L.OPT_SHOW_ONSCREEN = "Afficher l'icône à l'écran"
-L.OPT_BROKER_INFO = "SimpleAmmoCount enregistre aussi une source de données DataBroker. Si vous utilisez un addon d'affichage DataBroker (Titan Panel, Bazooka, ChocolateBar ou similaire), vous pouvez l'y ajouter pour afficher l'icône et le nombre de munitions dans cet affichage, à la place de l'icône à l'écran ou en plus de celle-ci."
+L.OPT_BROKER_INFO = "AmmoSmart enregistre aussi une source de données DataBroker. Si vous utilisez un addon d'affichage DataBroker (Titan Panel, Bazooka, ChocolateBar ou similaire), vous pouvez l'y ajouter pour afficher l'icône et le nombre de munitions dans cet affichage, à la place de l'icône à l'écran ou en plus de celle-ci."
 L.TAB_RESTOCK = "Réappro."
 L.OPT_RESTOCK_ENABLE = "Racheter automatiquement des munitions chez les marchands"
 L.OPT_RESTOCK_FILL = "Remplir les emplacements vides du carquois / de la giberne"

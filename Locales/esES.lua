@@ -1,4 +1,4 @@
--- SimpleAmmoCount localization: Español (España y México).
+-- AmmoSmart localization: Español (España y México).
 
 local _, ns = ...
 local locale = GetLocale()
@@ -33,7 +33,7 @@ L.FOOTER = "Versión %s   |   Cliente: %s"
 L.TAB_GENERAL = "General"
 L.TAB_APPEARANCE = "Apariencia"
 L.TAB_BROKER = "Broker / Minimapa"
-L.OPTIONS_TITLE = "Opciones de SimpleAmmoCount"
+L.OPTIONS_TITLE = "Opciones de AmmoSmart"
 L.OPT_LOCK = "Bloquear posición del icono"
 L.OPT_LOW_COLOR = "Cambiar color del texto con poca munición"
 L.OPT_LOW_THRESHOLD = "Umbral de poca munición"
@@ -42,7 +42,7 @@ L.OPT_CURRENT = "Actual: %d"
 L.OPT_CURRENT_PX = "Actual: %d px"
 L.OPT_ONLY_LOW = "Mostrar icono solo si hay poca o nada"
 L.OPT_RESET = "Restablecer posición"
-L.OPT_TIP = "Consejo: con el icono desbloqueado, haz clic y arrástralo a cualquier parte de la pantalla. Usa /sac lock o /sac unlock en el chat como atajo."
+L.OPT_TIP = "Consejo: con el icono desbloqueado, haz clic y arrástralo a cualquier parte de la pantalla. Usa /as lock o /as unlock en el chat como atajo."
 L.OPT_ICON_SIZE = "Tamaño del icono"
 L.OPT_CUSTOM_ICON = "Icono personalizado:"
 L.OPT_DROP_HINT = "Arrastra un objeto aquí"
@@ -54,7 +54,7 @@ L.OPT_NORMAL_COLOR = "Color normal del texto:"
 L.OPT_LOW_AMMO_COLOR = "Color del texto con poca munición:"
 L.OPT_SHOW_MINIMAP = "Mostrar botón del minimapa"
 L.OPT_SHOW_ONSCREEN = "Mostrar icono en pantalla"
-L.OPT_BROKER_INFO = "SimpleAmmoCount también registra una fuente de datos de DataBroker. Si usas un addon de visualización de DataBroker (Titan Panel, Bazooka, ChocolateBar o similar), puedes añadirla allí para mostrar el icono y la cantidad de munición en esa pantalla, en lugar del icono en pantalla o junto a él."
+L.OPT_BROKER_INFO = "AmmoSmart también registra una fuente de datos de DataBroker. Si usas un addon de visualización de DataBroker (Titan Panel, Bazooka, ChocolateBar o similar), puedes añadirla allí para mostrar el icono y la cantidad de munición en esa pantalla, en lugar del icono en pantalla o junto a él."
 L.TAB_RESTOCK = "Reabastecer"
 L.OPT_RESTOCK_ENABLE = "Reabastecer munición automáticamente en vendedores"
 L.OPT_RESTOCK_FILL = "Llenar huecos vacíos del carcaj / bolsa de munición"
