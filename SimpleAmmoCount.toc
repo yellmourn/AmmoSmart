@@ -12,7 +12,7 @@
 ## Notes-zhTW: （獵人、盜賊、戰士）顯示你所裝備的箭袋/彈藥袋圖示及剩餘箭矢/子彈數量。可移動、可鎖定，並提供顏色選項。
 ## Notes-koKR: (사냥꾼, 도적, 전사) 착용 중인 화살통/탄약 주머니 아이콘과 남은 화살/총알 수를 표시합니다. 이동 및 잠금 가능, 색상 옵션 제공.
 ## Author: Yellmourn
-## Version: 1.60.1k
+## Version: 1.60.1l
 ## IconTexture: Interface\AddOns\SimpleAmmoCount\Icon
 ## SavedVariables: SimpleAmmoCountDB
 
