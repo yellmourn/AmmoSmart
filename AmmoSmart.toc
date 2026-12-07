@@ -1,17 +1,19 @@
 ## Interface: 11509, 20506, 16001
 ## Title: AmmoSmart
-## Notes: (Hunters, Rogues, Warriors) Shows your equipped Quiver/Ammo Pouch icon with a count of remaining Arrows/Bullets. Movable, lockable, with color options.
-## Notes-ptBR: (Caçadores, Ladinos, Guerreiros) Mostra o ícone da sua aljava/bolsa de munição equipada com a quantidade restante de flechas/balas. Móvel, travável e com opções de cor.
-## Notes-esES: (Cazadores, Pícaros, Guerreros) Muestra el icono de tu carcaj o bolsa de munición equipados con la cantidad restante de flechas/balas. Movible, bloqueable y con opciones de color.
-## Notes-esMX: (Cazadores, Pícaros, Guerreros) Muestra el icono de tu carcaj o bolsa de munición equipados con la cantidad restante de flechas/balas. Movible, bloqueable y con opciones de color.
-## Notes-frFR: (Chasseurs, Voleurs, Guerriers) Affiche l'icône de votre carquois/as à munitions équipé avec le nombre de flèches/balles restantes. Déplaçable, verrouillable, avec options de couleur.
-## Notes-deDE: (Jäger, Schurken, Krieger) Zeigt das Symbol deines ausgerüsteten Köchers/Munitionsbeutels mit der Anzahl verbleibender Pfeile/Kugeln. Verschiebbar, sperrbar, mit Farboptionen.
-## Notes-itIT: (Cacciatori, Ladri, Guerrieri) Mostra l'icona della faretra/borsello per munizioni equipaggiato con il numero di frecce/proiettili rimasti. Spostabile, bloccabile, con opzioni di colore.
-## Notes-ruRU: (Охотники, Разбойники, Воины) Показывает значок надетого колчана/подсумка с количеством оставшихся стрел/пуль. Можно перемещать и закреплять, есть настройки цвета.
-## Notes-zhCN: （猎人、潜行者、战士）显示你所装备的箭袋/弹药袋图标及剩余箭矢/子弹数量。可移动、可锁定，并提供颜色选项。
-## Notes-zhTW: （獵人、盜賊、戰士）顯示你所裝備的箭袋/彈藥袋圖示及剩餘箭矢/子彈數量。可移動、可鎖定，並提供顏色選項。
-## Notes-koKR: (사냥꾼, 도적, 전사) 착용 중인 화살통/탄약 주머니 아이콘과 남은 화살/총알 수를 표시합니다. 이동 및 잠금 가능, 색상 옵션 제공.
+## Notes: Shows your ammo count and auto-restocks arrows, bullets and thrown weapons.
+## Notes-ptBR: Mostra sua munição e repõe flechas, balas e armas de arremesso.
+## Notes-esES: Muestra tu munición y repone flechas, balas y armas arrojadizas.
+## Notes-esMX: Muestra tu munición y repone flechas, balas y armas arrojadizas.
+## Notes-frFR: Affiche vos munitions et rachète flèches, balles et armes de jet.
+## Notes-deDE: Zeigt deine Munition und kauft Pfeile, Kugeln und Wurfwaffen nach.
+## Notes-itIT: Mostra le munizioni e ricompra frecce, proiettili e armi da lancio.
+## Notes-ruRU: Показывает боеприпасы и докупает стрелы, пули и метательное оружие.
+## Notes-zhCN: 显示弹药数量并自动补充箭矢、子弹和投掷武器。
+## Notes-zhTW: 顯示彈藥數量並自動補充箭矢、子彈和投擲武器。
+## Notes-koKR: 탄약 수를 표시하고 화살, 총알, 투척 무기를 자동 재구매합니다.
 ## Author: Yellmourn
+## Category: Smart Addons
+## X-Category: Smart Addons
 ## Version: 1.60.1l
 ## IconTexture: Interface\AddOns\AmmoSmart\Icon
 ## SavedVariables: AmmoSmartDB
