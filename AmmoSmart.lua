@@ -11,7 +11,7 @@
 ]]
 
 local ADDON_NAME = "AmmoSmart"
-local ICON_ADDON = "Interface\\AddOns\\AmmoSmart\\Icon" -- AmmoSmart emblem (addon list, options title)
+local ICON_ADDON = "Interface\\AddOns\\AmmoSmart\\Icon" -- AmmoSmart logo (addon list, options title, minimap/broker by default)
 
 -- Localized text. The files in Locales/ fill ns.L (English first, then the
 -- player's language on top of it). A key missing from every file falls back
@@ -116,6 +116,7 @@ local DEFAULTS = {
     lowThrownDurability = 20,
     useLowAmmoColor = true,
     minimap = { hide = false, minimapPos = 215 },
+    brokerIcon = "LOGO", -- "LOGO" (AmmoSmart logo) or "AMMO" (same as the on-screen icon)
     showOnScreenIcon = true,
     onlyShowWhenLow = false,
     restockEnabled = false,
@@ -401,11 +402,10 @@ local function GetIconFromItemID(candidate)
     return nil
 end
 
--- The minimap button and the DataBroker object always show the Sharp
--- Arrow icon (item 2515), regardless of what the on-screen icon is set
--- to (auto-detected ammo, or a user-chosen custom icon). Resolved lazily
--- and cached, since bag contents may not be available at the very first
--- call.
+-- Sharp Arrow icon (item 2515): the fallback for the minimap button and
+-- DataBroker object when they follow the on-screen icon and it has no
+-- texture yet. Resolved lazily and cached, since bag contents may not be
+-- available at the very first call.
 local SHARP_ARROW_ITEM_ID = 2515
 local cachedBrokerMinimapIcon = nil
 
@@ -419,6 +419,18 @@ local function GetBrokerMinimapIcon()
         return icon
     end
     return DEFAULT_ICON
+end
+
+-- Icon for the minimap button and DataBroker object, chosen on the
+-- Broker / Minimap tab: the AmmoSmart logo, or the same image as the
+-- on-screen icon (equipped ammo, Thrown weapon, custom icon, or the
+-- out-of-ammo icon).
+local function GetBrokerIcon(onScreenTexture)
+    local db = AmmoSmartDB
+    if db and db.brokerIcon == "AMMO" then
+        return onScreenTexture or GetBrokerMinimapIcon()
+    end
+    return ICON_ADDON
 end
 
 -- ---------------------------------------------------------------------
@@ -435,7 +447,7 @@ if ldb then
     brokerObj = ldb:NewDataObject(ADDON_NAME, {
         type = "data source",
         text = "AmmoSmart",
-        icon = GetBrokerMinimapIcon(),
+        icon = ICON_ADDON,
         OnClick = function()
             ToggleOptions()
         end,
@@ -543,7 +555,7 @@ local function UpdateAmmoDisplay()
         ApplyOnScreenIconVisibility()
 
         if brokerObj then
-            brokerObj.icon = GetBrokerMinimapIcon()
+            brokerObj.icon = GetBrokerIcon(weaponTexture or DEFAULT_ICON)
             brokerObj.text = brokerText
         end
         return
@@ -634,11 +646,10 @@ local function UpdateAmmoDisplay()
         statusText:Hide()
     end
 
-    -- Broker/minimap icon is always the Sharp Arrow icon and does not
-    -- follow the on-screen icon (auto-detected or custom); only the
-    -- text (ammo count) is dynamic.
+    -- Broker/minimap icon: the AmmoSmart logo, or the on-screen icon,
+    -- depending on the Broker / Minimap tab setting.
     if brokerObj then
-        brokerObj.icon = GetBrokerMinimapIcon()
+        brokerObj.icon = GetBrokerIcon(displayTexture)
         brokerObj.text = countStr
     end
 end
@@ -2339,8 +2350,30 @@ local function BuildBrokerTab()
         ApplyOnScreenIconVisibility()
     end)
 
+    -- Which icon the minimap button / DataBroker display shows.
+    local iconLabel = brokerTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    iconLabel:SetPoint("TOPLEFT", onScreenCheck, "BOTTOMLEFT", 4, -18)
+    iconLabel:SetText(L.OPT_BROKER_ICON)
+
+    local logoCheck = CreateFrame("CheckButton", "AmmoSmartBrokerLogoCheck", brokerTab, "UICheckButtonTemplate")
+    logoCheck:SetPoint("TOPLEFT", iconLabel, "BOTTOMLEFT", 0, -4)
+    GetGlobal(logoCheck:GetName() .. "Text"):SetText(L.OPT_BROKER_ICON_LOGO)
+
+    local ammoIconCheck = CreateFrame("CheckButton", "AmmoSmartBrokerAmmoCheck", brokerTab, "UICheckButtonTemplate")
+    ammoIconCheck:SetPoint("TOPLEFT", logoCheck, "BOTTOMLEFT", 0, -2)
+    GetGlobal(ammoIconCheck:GetName() .. "Text"):SetText(L.OPT_BROKER_ICON_AMMO)
+
+    local function SetBrokerIconChoice(choice)
+        AmmoSmartDB.brokerIcon = choice
+        logoCheck:SetChecked(choice ~= "AMMO")
+        ammoIconCheck:SetChecked(choice == "AMMO")
+        UpdateAmmoDisplay() -- refreshes the minimap / DataBroker icon
+    end
+    logoCheck:SetScript("OnClick", function() SetBrokerIconChoice("LOGO") end)
+    ammoIconCheck:SetScript("OnClick", function() SetBrokerIconChoice("AMMO") end)
+
     local info = brokerTab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    info:SetPoint("TOPLEFT", onScreenCheck, "BOTTOMLEFT", 0, -30)
+    info:SetPoint("TOPLEFT", ammoIconCheck, "BOTTOMLEFT", 4, -24)
     info:SetWidth(320)
     info:SetJustifyH("LEFT")
     info:SetText(L.OPT_BROKER_INFO)
@@ -2348,6 +2381,8 @@ local function BuildBrokerTab()
     brokerTab.RefreshValues = function()
         minimapCheck:SetChecked(not AmmoSmartDB.minimap.hide)
         onScreenCheck:SetChecked(AmmoSmartDB.showOnScreenIcon ~= false)
+        logoCheck:SetChecked(AmmoSmartDB.brokerIcon ~= "AMMO")
+        ammoIconCheck:SetChecked(AmmoSmartDB.brokerIcon == "AMMO")
     end
 end
 
