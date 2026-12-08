@@ -3,7 +3,7 @@
 ## Unreleased
 - Renamed the addon from SimpleAmmoCount to AmmoSmart. The slash command is now /as (was /sac).
 - New AmmoSmart logo in the addon list and the options window.
-- New option on the Broker / Minimap tab: show the AmmoSmart logo or your equipped ammo as the minimap and broker icon.
+- The minimap button now shows the AmmoSmart logo. New option on the Broker / Minimap tab to show your equipped ammo (default) or the logo as the broker icon.
 
 ## 1.60.1l
 - WoW: Forever: new Restock tab option to repair your Thrown weapon at repair vendors. A popup shows its durability and the repair cost, and asks whether to repair it.
