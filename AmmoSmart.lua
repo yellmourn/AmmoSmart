@@ -11,6 +11,7 @@
 ]]
 
 local ADDON_NAME = "AmmoSmart"
+local ICON_ADDON = "Interface\\AddOns\\AmmoSmart\\Icon" -- AmmoSmart emblem (addon list, options title)
 
 -- Localized text. The files in Locales/ fill ns.L (English first, then the
 -- player's language on top of it). A key missing from every file falls back
@@ -2047,6 +2048,12 @@ local function BuildGeneralTab()
     local title = optionsPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 16, -16)
     title:SetText(L.OPTIONS_TITLE)
+
+    local titleIcon = optionsPanel:CreateTexture(nil, "ARTWORK")
+    titleIcon:SetWidth(20)
+    titleIcon:SetHeight(20)
+    titleIcon:SetPoint("LEFT", title, "RIGHT", 6, 0)
+    titleIcon:SetTexture(ICON_ADDON)
 
     local lockCheck = CreateFrame("CheckButton", "AmmoSmartLockCheck", generalTab, "UICheckButtonTemplate")
     lockCheck:SetPoint("TOPLEFT", 16, -16)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Renamed the addon from SimpleAmmoCount to AmmoSmart. The slash command is now /as (was /sac).
+- New AmmoSmart logo in the addon list and the options window.
 
 ## 1.60.1l
 - WoW: Forever: new Restock tab option to repair your Thrown weapon at repair vendors. A popup shows its durability and the repair cost, and asks whether to repair it.
