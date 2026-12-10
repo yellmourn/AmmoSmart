@@ -10,12 +10,16 @@ local CopyDefaults = ns.CopyDefaults
 local DeepCopy = ns.DeepCopy
 local DEFAULTS = ns.DEFAULTS
 local SafeCall = ns.SafeCall
+local CLIENT = ns.CLIENT
+local CLIENT_FOREVER = ns.CLIENT_FOREVER
 
 -- ---------------------------------------------------------------------
 -- Profiles
 -- AmmoSmartDB (account-wide) holds:
 --   profiles    name -> settings table (the keys in DEFAULTS)
---   profileKeys "Character - Realm" -> name of the profile it uses
+--   profileKeys character key -> name of the profile it uses. The key is
+--               "Name - Realm" on Classic Era / BC Classic, and the full
+--               "First Last" name on WoW: Forever (no realms there)
 --   minimap     minimap button visibility/position, shared by everyone
 -- The first time a character loads AmmoSmart it gets its own profile,
 -- named after it, starting as a copy of the "Default" profile. Settings
@@ -28,10 +32,66 @@ local Profiles = { DEFAULT = "Default" } -- functions below; characterKey set at
 -- profile): the minimap button's visibility and position.
 Profiles.MINIMAP_DEFAULTS = { hide = false, minimapPos = 215 }
 
+-- Trimmed text, or nil for anything empty or not a plain string.
+local function Plain(v)
+    if v == nil or (issecretvalue and issecretvalue(v)) or type(v) ~= "string" then return nil end
+    v = v:gsub("^%s+", ""):gsub("%s+$", "")
+    return v ~= "" and v or nil
+end
+
+-- The character's name. WoW: Forever characters have a two-part name
+-- ("First Last"); depending on the client build the surname comes back
+-- as part of UnitName's string or as the second return of UnitFullName /
+-- UnitName (which on realm clients is the realm instead - that's
+-- ignored). Same approach as PetSmart.
+function Profiles.GetCharacterName()
+    local first, second
+    if UnitFullName then
+        local ok, a, b = pcall(UnitFullName, "player")
+        if ok then first, second = Plain(a), Plain(b) end
+    end
+    if not first then
+        local a, b = SafeCall(UnitName, "player")
+        first, second = Plain(a), Plain(b)
+    end
+    first = first or "Unknown"
+    if first:find(" ", 1, true) then return first end -- already "First Last"
+    if second then
+        local realm = Plain(SafeCall(GetRealmName)) or ""
+        local norm = Plain(SafeCall(GetNormalizedRealmName)) or realm:gsub("[%s%-']", "")
+        if second ~= realm and second ~= norm and second ~= realm:gsub("[%s%-']", "") then
+            return first .. " " .. second
+        end
+    end
+    return first
+end
+
+-- "Name - Realm" on Classic Era and BC Classic; the full name on WoW:
+-- Forever, where there are no realms and full names are unique.
 function Profiles.GetCharacterKey()
-    local name = SafeCall(UnitName, "player") or "?"
-    local realm = SafeCall(GetRealmName) or "?"
-    return name .. " - " .. realm
+    local name = Profiles.GetCharacterName()
+    if CLIENT == CLIENT_FOREVER then return name end
+    local realm = Plain(SafeCall(GetRealmName))
+    return realm and (name .. " - " .. realm) or name
+end
+
+-- Test builds keyed every character "FirstName - Realm", which on WoW:
+-- Forever came out as just "First -". Moves this character over to its
+-- proper key, and renames its own profile to match when nothing else
+-- uses it.
+function Profiles.MigrateOldCharacterKey(root, key)
+    local oldKey = (SafeCall(UnitName, "player") or "?") .. " - " .. (SafeCall(GetRealmName) or "?")
+    if oldKey == key or root.profileKeys[oldKey] == nil then return end
+    if root.profileKeys[key] == nil then root.profileKeys[key] = root.profileKeys[oldKey] end
+    root.profileKeys[oldKey] = nil
+    if root.profileKeys[key] == oldKey and type(root.profiles[oldKey]) == "table" and root.profiles[key] == nil then
+        for character, used in pairs(root.profileKeys) do
+            if used == oldKey and character ~= key then return end -- shared with another character: keep its name
+        end
+        root.profiles[key] = root.profiles[oldKey]
+        root.profiles[oldKey] = nil
+        root.profileKeys[key] = key
+    end
 end
 
 -- Converts whatever is saved into the profiles layout and fills in
@@ -81,6 +141,7 @@ end
 function Profiles.LoadForCharacter()
     Profiles.characterKey = Profiles.GetCharacterKey()
     local root = AmmoSmartDB
+    Profiles.MigrateOldCharacterKey(root, Profiles.characterKey)
     local name = root.profileKeys[Profiles.characterKey]
     if not (name and type(root.profiles[name]) == "table") then
         name = Profiles.characterKey

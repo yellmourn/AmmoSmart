@@ -119,18 +119,36 @@ local function BuildTabButtons()
         prev = btn
     end
 
-    -- Translated tab names can be wider than the English ones: widen each
-    -- tab to fit its label, then shrink them all evenly if the row would
-    -- run past the panel's right edge.
-    local widths, total = {}, 4 * (#tabButtons - 1)
-    for i, btn in ipairs(tabButtons) do
-        FitButtonWidth(btn, baseWidths[i], 200)
-        widths[i] = tonumber(btn:GetWidth()) or baseWidths[i]
-        total = total + widths[i]
+    -- Each tab is as wide as its label (translations can be longer than
+    -- the English). If the row doesn't fit the window, switch the tabs to
+    -- the smaller button font first; only if it still doesn't fit, shrink
+    -- them all evenly.
+    local available = (tonumber(optionsPanel:GetWidth()) or 420) - 32
+    local gaps = 4 * (#tabButtons - 1)
+    local function FitAll(minWidths)
+        local widths, total = {}, gaps
+        for i, btn in ipairs(tabButtons) do
+            FitButtonWidth(btn, minWidths[i], 200)
+            widths[i] = tonumber(btn:GetWidth()) or minWidths[i]
+            total = total + widths[i]
+        end
+        return widths, total
     end
-    local available = 420 - 32
+    local widths, total = FitAll(baseWidths)
     if total > available then
-        local scale = (available - 4 * (#tabButtons - 1)) / (total - 4 * (#tabButtons - 1))
+        local minWidths = {}
+        for i, btn in ipairs(tabButtons) do
+            if btn.SetNormalFontObject and GameFontNormalSmall then
+                btn:SetNormalFontObject(GameFontNormalSmall)
+                if GameFontHighlightSmall then btn:SetHighlightFontObject(GameFontHighlightSmall) end
+                if GameFontDisableSmall then btn:SetDisabledFontObject(GameFontDisableSmall) end
+            end
+            minWidths[i] = 40
+        end
+        widths, total = FitAll(minWidths)
+    end
+    if total > available then
+        local scale = (available - gaps) / (total - gaps)
         for i, btn in ipairs(tabButtons) do
             btn:SetWidth(math.floor(widths[i] * scale))
         end
