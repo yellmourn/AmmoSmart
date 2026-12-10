@@ -1,5 +1,9 @@
 # AmmoSmart Changelog
 
+## Unreleased
+- New Boss Ammo tab. In dungeons and raids, AmmoSmart can ask to swap to your boss ammo when you target a boss, and offer to switch back to your trash ammo after the fight.
+- Ammo cost tracking: AmmoSmart learns ammo prices at vendors (or uses a price you set) and reports what you spent in chat after boss fights and when you leave a dungeon or raid.
+
 ## 1.60.1o
 - New per-character profiles. Each character gets its own settings, and the new Profiles tab lets you switch, create, copy, reset and delete profiles.
 - The broker text now turns red when ammo is low or out.

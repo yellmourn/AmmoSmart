@@ -49,6 +49,10 @@
 <Script file="Vendor\Restock.lua"/>
 <Script file="Vendor\ThrownRepair.lua"/>
 
+<!-- Ammo costs and boss ammo swaps (dungeons and raids) -->
+<Script file="Ammo\Costs.lua"/>
+<Script file="Ammo\BossAmmo.lua"/>
+
 <!-- Options window: shared widgets, icon picker, the window, then one file per tab -->
 <Script file="Options\Widgets.lua"/>
 <Script file="Options\IconPicker.lua"/>
@@ -57,6 +61,7 @@
 <Script file="Options\Appearance.lua"/>
 <Script file="Options\Broker.lua"/>
 <Script file="Options\Restock.lua"/>
+<Script file="Options\BossAmmo.lua"/>
 <Script file="Options\Profiles.lua"/>
 
 <!-- Developer diagnostics (not reachable from any command at the moment) -->

@@ -78,6 +78,12 @@ frame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 pcall(frame.RegisterEvent, frame, "UPDATE_INVENTORY_DURABILITY")
 frame:RegisterEvent("MERCHANT_SHOW")
 frame:RegisterEvent("MERCHANT_CLOSED")
+-- Ammo costs and boss ammo swaps.
+frame:RegisterEvent("PLAYER_REGEN_DISABLED")
+frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+pcall(frame.RegisterEvent, frame, "ENCOUNTER_START") -- not on every client
 
 frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
@@ -104,6 +110,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         BuildAppearanceTab()
         BuildBrokerTab()
         BuildRestockTab()
+        ns.BuildBossAmmoTab()
         Profiles.BuildTab()
         SkinOptionsPanelAsWindow()
         SelectTab(1)
@@ -113,6 +120,8 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UpdateAmmoDisplay()
     elseif event == "PLAYER_ENTERING_WORLD" then
         UpdateAmmoDisplay()
+        ns.Costs.OnEnteringWorld(arg1) -- arg1: first login (not a /reload) starts a new session
+        ns.BossAmmo.OnZoneChanged()
         -- Shown once, after login, so it isn't lost in the loading screen.
         if self.oldAddonRunning then
             OldAddon.ShowPopup(self.importedOldSettings)
@@ -134,8 +143,23 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         OnDurabilityChangedForRepair()
     elseif event == "MERCHANT_SHOW" then
         OnMerchantShow()
+        ns.Costs.OnMerchantShow()
     elseif event == "MERCHANT_CLOSED" then
         OnMerchantClosed()
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        ns.Costs.OnCombatStart()
+        ns.BossAmmo.OnCombatStart()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        ns.Costs.OnCombatEnd()
+        ns.BossAmmo.OnCombatEnd()
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        ns.Costs.OnTargetChanged()
+        ns.BossAmmo.OnTargetChanged()
+    elseif event == "ENCOUNTER_START" then
+        ns.Costs.MarkBossFight()
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        ns.Costs.OnZoneChanged()
+        ns.BossAmmo.OnZoneChanged()
     end
 end)
 

@@ -27,7 +27,7 @@ local ApplyOnScreenIconVisibility = ns.ApplyOnScreenIconVisibility
 -- ---------------------------------------------------------------------
 
 local optionsPanel = CreateCompatFrame("Frame", "AmmoSmartOptions", UIParent)
-optionsPanel:SetWidth(420)
+optionsPanel:SetWidth(500)
 optionsPanel:SetHeight((THROWN_USES_STACK_COUNT and 590 or 615) + (IS_ENGLISH_LOCALE and 0 or 16))
 optionsPanel:Hide()
 
@@ -82,10 +82,13 @@ brokerTab:Hide()
 local restockTab = CreateTabContentFrame()
 restockTab:Hide()
 
+local bossTab = CreateTabContentFrame()
+bossTab:Hide()
+
 Profiles.tab = CreateTabContentFrame()
 Profiles.tab:Hide()
 
-local tabFrames = { generalTab, appearanceTab, brokerTab, restockTab, Profiles.tab }
+local tabFrames = { generalTab, appearanceTab, brokerTab, restockTab, bossTab, Profiles.tab }
 local tabButtons = {}
 
 local function SelectTab(index)
@@ -101,8 +104,8 @@ local function SelectTab(index)
 end
 
 local function BuildTabButtons()
-    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER, L.TAB_RESTOCK, L.TAB_PROFILES }
-    local baseWidths = { 70, 90, 110, 70, 70 }
+    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER, L.TAB_RESTOCK, L.TAB_BOSS_AMMO, L.TAB_PROFILES }
+    local baseWidths = { 70, 90, 110, 70, 80, 70 }
     local prev
     for i, label in ipairs(labels) do
         local btn = CreateFrame("Button", nil, optionsPanel, "UIPanelButtonTemplate")
@@ -125,10 +128,10 @@ local function BuildTabButtons()
     -- them all evenly.
     local available = (tonumber(optionsPanel:GetWidth()) or 420) - 32
     local gaps = 4 * (#tabButtons - 1)
-    local function FitAll(minWidths)
+    local function FitAll(minWidths, padding)
         local widths, total = {}, gaps
         for i, btn in ipairs(tabButtons) do
-            FitButtonWidth(btn, minWidths[i], 200)
+            FitButtonWidth(btn, minWidths[i], 200, padding)
             widths[i] = tonumber(btn:GetWidth()) or minWidths[i]
             total = total + widths[i]
         end
@@ -145,7 +148,7 @@ local function BuildTabButtons()
             end
             minWidths[i] = 40
         end
-        widths, total = FitAll(minWidths)
+        widths, total = FitAll(minWidths, 16)
     end
     if total > available then
         local scale = (available - gaps) / (total - gaps)
@@ -200,6 +203,7 @@ local function SkinOptionsPanelAsWindow()
 end
 
 -- Shared with later files.
+ns.bossTab = bossTab
 ns.appearanceTab = appearanceTab
 ns.brokerTab = brokerTab
 ns.BuildTabButtons = BuildTabButtons

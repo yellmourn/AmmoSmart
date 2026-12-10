@@ -184,6 +184,11 @@ local function UpdateAmmoDisplay()
         texture, count = GetAmmoTextureAndCount(slotID)
     end
 
+    -- Ammo cost tracking (Ammo/Costs.lua) counts drops in this during combat.
+    if ns.Costs then
+        ns.Costs.OnAmmoCount(slotID and SafeCall(GetInventoryItemID, "player", slotID) or nil, count)
+    end
+
     -- "Out" covers every way of having nothing to shoot/throw: no ammo
     -- slot support, nothing equipped in it, or a stack that's hit zero -
     -- GetAmmoTextureAndCount already collapses all of those to count=0.

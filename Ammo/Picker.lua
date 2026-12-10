@@ -340,7 +340,12 @@ if UISpecialFrames then
 end
 
 -- Shared with later files.
+ns.CollectPickerEntries = CollectPickerEntries
+ns.EquipPickerEntry = EquipPickerEntry
+ns.GetBagSlotCount = GetBagSlotCount
 ns.GetItemDisplayName = GetItemDisplayName
+ns.GetWantedPickerKinds = GetWantedPickerKinds
+ns.ReadBagSlot = ReadBagSlot
 ns.GetPickerKind = GetPickerKind
 ns.HideAmmoMenu = HideAmmoMenu
 ns.RefreshAmmoMenuIfShown = RefreshAmmoMenuIfShown

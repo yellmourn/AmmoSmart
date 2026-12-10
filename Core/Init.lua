@@ -66,11 +66,12 @@ end
 -- Widens a button to fit its label (translations can be longer than the
 -- English text), within minWidth..maxWidth. If the label width can't be
 -- measured, the button keeps its current width.
-local function FitButtonWidth(btn, minWidth, maxWidth)
+-- padding: extra width around the label (default 24).
+local function FitButtonWidth(btn, minWidth, maxWidth, padding)
     local fontString = btn.GetFontString and btn:GetFontString()
     local textWidth = fontString and fontString.GetStringWidth and tonumber(fontString:GetStringWidth())
     if textWidth then
-        btn:SetWidth(math.min(maxWidth or 9999, math.max(minWidth, math.ceil(textWidth + 24))))
+        btn:SetWidth(math.min(maxWidth or 9999, math.max(minWidth, math.ceil(textWidth + (padding or 24)))))
     end
 end
 
@@ -120,6 +121,9 @@ local DEFAULTS = {
     restockFillEmpty = true,
     restockAmount = 1000,
     restockLimit = 0, -- copper; 0 = no limit
+    -- Boss Ammo tab. bossAmmoID / trashAmmoID (item IDs) have no default.
+    bossAmmoPrompt = false,
+    costChat = true,
     restockThrownEnabled = false, -- Classic clients only
     restockThrownStacks = 1,
     thrownRepairEnabled = false,  -- WoW: Forever only
