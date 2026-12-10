@@ -19,6 +19,10 @@ local ICON_ADDON = "Interface\\AddOns\\AmmoSmart\\Icon" -- AmmoSmart logo (addon
 local _, ns = ...
 ns = ns or {}
 local L = ns.L or {}
+
+-- Settings in use by this character: one profile inside the account-wide
+-- CurrentProfile (see Profiles below). nil until ADDON_LOADED.
+local CurrentProfile
 if not getmetatable(L) then
     setmetatable(L, { __index = function(_, key) return key end })
 end
@@ -115,7 +119,6 @@ local DEFAULTS = {
     lowAmmoThreshold = 20,
     lowThrownDurability = 20,
     useLowAmmoColor = true,
-    minimap = { hide = false, minimapPos = 215 },
     brokerIconSource = "AMMO", -- DataBroker icon: "AMMO" (same as the on-screen icon) or "LOGO"
     showOnScreenIcon = true,
     onlyShowWhenLow = false,
@@ -139,7 +142,7 @@ local DEFAULTS = {
 -- turned off for later sessions on this realm, since running both would
 -- show two icons and buy ammo twice at vendors.
 -- ---------------------------------------------------------------------
-local OLD_ADDON_NAME = "SimpleAmmoCount"
+local OldAddon = { NAME = "SimpleAmmoCount", POPUP = "AMMOSMART_OLD_ADDON_RELOAD" }
 
 local function DeepCopy(value)
     if type(value) ~= "table" then return value end
@@ -148,20 +151,20 @@ local function DeepCopy(value)
     return copy
 end
 
-local function IsOldAddonLoaded()
+function OldAddon.IsLoaded()
     if C_AddOns and C_AddOns.IsAddOnLoaded then
-        return C_AddOns.IsAddOnLoaded(OLD_ADDON_NAME) and true or false
+        return C_AddOns.IsAddOnLoaded(OldAddon.NAME) and true or false
     end
-    return IsAddOnLoaded and IsAddOnLoaded(OLD_ADDON_NAME) and true or false
+    return IsAddOnLoaded and IsAddOnLoaded(OldAddon.NAME) and true or false
 end
 
 -- Turns SimpleAmmoCount off for all characters on this realm (takes
 -- effect after /reload or the next login).
-local function DisableOldAddon()
+function OldAddon.Disable()
     if C_AddOns and C_AddOns.DisableAddOn then
-        pcall(C_AddOns.DisableAddOn, OLD_ADDON_NAME)
+        pcall(C_AddOns.DisableAddOn, OldAddon.NAME)
     elseif DisableAddOn then
-        pcall(DisableAddOn, OLD_ADDON_NAME, true)
+        pcall(DisableAddOn, OldAddon.NAME, true)
     end
 end
 
@@ -169,12 +172,10 @@ end
 -- says the addon is now AmmoSmart (and that settings were imported, if
 -- they were) and asks to reload the UI. Reload is the only button, and
 -- Escape doesn't close it.
-local OLD_ADDON_POPUP = "AMMOSMART_OLD_ADDON_RELOAD"
-
-local function ShowOldAddonPopup(imported)
+function OldAddon.ShowPopup(imported)
     if not (StaticPopupDialogs and StaticPopup_Show) then return end
-    if not StaticPopupDialogs[OLD_ADDON_POPUP] then
-        StaticPopupDialogs[OLD_ADDON_POPUP] = {
+    if not StaticPopupDialogs[OldAddon.POPUP] then
+        StaticPopupDialogs[OldAddon.POPUP] = {
             text = "%s",
             button1 = L.BUTTON_RELOAD,
             OnAccept = function() ReloadUI() end,
@@ -187,7 +188,7 @@ local function ShowOldAddonPopup(imported)
     local text = L.POPUP_OLD_ADDON_CHANGED
     if imported then text = text .. " " .. L.POPUP_OLD_ADDON_IMPORTED end
     text = text .. "\n\n" .. L.POPUP_OLD_ADDON_RELOAD
-    StaticPopup_Show(OLD_ADDON_POPUP, text)
+    StaticPopup_Show(OldAddon.POPUP, text)
 end
 
 local function CopyDefaults(src, dst)
@@ -200,6 +201,111 @@ local function CopyDefaults(src, dst)
         end
     end
     return dst
+end
+
+-- ---------------------------------------------------------------------
+-- Profiles
+-- AmmoSmartDB (account-wide) holds:
+--   profiles    name -> settings table (the keys in DEFAULTS)
+--   profileKeys "Character - Realm" -> name of the profile it uses
+--   minimap     minimap button visibility/position, shared by everyone
+-- The first time a character loads AmmoSmart it gets its own profile,
+-- named after it, starting as a copy of the "Default" profile. Settings
+-- from before profiles existed (AmmoSmart 1.60.1m/n, or imported from
+-- SimpleAmmoCount) become the Default profile.
+-- ---------------------------------------------------------------------
+local Profiles = { DEFAULT = "Default" } -- functions below; characterKey set at load
+
+-- Shared by all characters (stored on the account-wide root, not in a
+-- profile): the minimap button's visibility and position.
+Profiles.MINIMAP_DEFAULTS = { hide = false, minimapPos = 215 }
+
+function Profiles.GetCharacterKey()
+    local name = SafeCall(UnitName, "player") or "?"
+    local realm = SafeCall(GetRealmName) or "?"
+    return name .. " - " .. realm
+end
+
+-- Converts whatever is saved into the profiles layout and fills in
+-- anything missing. Returns the (possibly new) root table.
+function Profiles.UpgradeRoot(root)
+    if type(root) ~= "table" then root = {} end
+    if type(root.profiles) ~= "table" then
+        -- Settings from before profiles: they become the Default profile.
+        local flat = root
+        root = { profiles = {}, profileKeys = {} }
+        if type(flat.minimap) == "table" then root.minimap = flat.minimap end
+        flat.minimap = nil
+        if next(flat) ~= nil then root.profiles[Profiles.DEFAULT] = flat end
+    end
+    if type(root.profileKeys) ~= "table" then root.profileKeys = {} end
+    if type(root.minimap) ~= "table" then root.minimap = {} end
+    -- Older versions stored the minimap button position as "angle";
+    -- LibDBIcon uses "minimapPos" (same degrees), so carry it over.
+    local mm = root.minimap
+    if mm.angle and mm.minimapPos == nil then mm.minimapPos = mm.angle end
+    mm.angle = nil
+    CopyDefaults(Profiles.MINIMAP_DEFAULTS, mm)
+    if type(root.profiles[Profiles.DEFAULT]) ~= "table" then root.profiles[Profiles.DEFAULT] = {} end
+    for name, profile in pairs(root.profiles) do
+        if type(profile) == "table" then
+            profile.minimap = nil -- now shared on the root
+            CopyDefaults(DEFAULTS, profile)
+        else
+            root.profiles[name] = nil
+        end
+    end
+    return root
+end
+
+-- Switches this character to the named profile (created from the
+-- defaults if it doesn't exist).
+function Profiles.Set(name)
+    local root = AmmoSmartDB
+    if type(root.profiles[name]) ~= "table" then root.profiles[name] = {} end
+    CopyDefaults(DEFAULTS, root.profiles[name])
+    root.profileKeys[Profiles.characterKey] = name
+    CurrentProfile = root.profiles[name]
+end
+
+-- Picks this character's profile at load: the one it used last time, or
+-- (first time, or that profile was deleted) its own copy of Default.
+function Profiles.LoadForCharacter()
+    Profiles.characterKey = Profiles.GetCharacterKey()
+    local root = AmmoSmartDB
+    local name = root.profileKeys[Profiles.characterKey]
+    if not (name and type(root.profiles[name]) == "table") then
+        name = Profiles.characterKey
+        if type(root.profiles[name]) ~= "table" then
+            root.profiles[name] = DeepCopy(root.profiles[Profiles.DEFAULT])
+        end
+    end
+    Profiles.Set(name)
+end
+
+function Profiles.GetNames()
+    local names = {}
+    for name in pairs(AmmoSmartDB.profiles) do names[#names + 1] = name end
+    table.sort(names, function(x, y)
+        if x == Profiles.DEFAULT then return true end
+        if y == Profiles.DEFAULT then return false end
+        return string.lower(x) < string.lower(y)
+    end)
+    return names
+end
+
+function Profiles.GetCurrentName()
+    return AmmoSmartDB.profileKeys[Profiles.characterKey] or Profiles.DEFAULT
+end
+
+-- Replaces the contents of the current profile (keeps the same table, so
+-- other characters sharing it see the change too). nil source = defaults.
+function Profiles.ReplaceCurrent(source)
+    for k in pairs(CurrentProfile) do CurrentProfile[k] = nil end
+    if source then
+        for k, v in pairs(source) do CurrentProfile[k] = DeepCopy(v) end
+    end
+    CopyDefaults(DEFAULTS, CurrentProfile)
 end
 
 -- ---------------------------------------------------------------------
@@ -487,7 +593,7 @@ end
 -- out-of-ammo icon), or the AmmoSmart logo. The minimap button always
 -- shows the logo (see SetBrokerIcon).
 local function GetBrokerIcon(onScreenTexture)
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     if db and db.brokerIconSource == "LOGO" then return ICON_ADDON end
     return onScreenTexture or GetBrokerMinimapIcon()
 end
@@ -587,7 +693,7 @@ local function ColorBrokerText(text, color)
 end
 
 local function UpdateAmmoDisplay()
-    local db = AmmoSmartDB
+    local db = CurrentProfile
 
     -- Thrown weapon equipped (WoW: Forever; on the Classic clients Thrown weapons
     -- are counted like ammo further down): thrown weapons use their durability as their
@@ -1318,7 +1424,7 @@ end
 -- Money available for this visit: what you have, capped by the spending
 -- limit (0 = no limit). Second return is true when the limit is the cap.
 local function RestockBudget()
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     local budget = tonumber(SafeCall(GetMoney)) or 0
     local limit = tonumber(db.restockLimit) or 0
     if limit > 0 and limit < budget then return limit, true end
@@ -1338,7 +1444,7 @@ end
 
 -- Arrows (Bow, Crossbow) or Bullets (Gun).
 local function RunAmmoRestock(kind, familyBit, lastTry)
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     local ammoSlot = GetAmmoSlot()
     local equippedID = ammoSlot and SafeCall(GetInventoryItemID, "player", ammoSlot)
 
@@ -1389,7 +1495,7 @@ end
 local RESTOCK_THROWN_MAX_STACKS = 10
 
 local function RunThrownRestock(lastTry)
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     local rangedSlot = GetRangedSlotID()
     local equippedID = SafeCall(GetInventoryItemID, "player", rangedSlot)
     if equippedID and not IsThrownWeaponEquipped() then return true end
@@ -1449,7 +1555,7 @@ end
 -- Returns true when finished (bought, or nothing to do), false to retry
 -- because the vendor's item data hasn't loaded yet.
 local function RunAutoRestock(lastTry)
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     if not db or not merchantOpen then return true end
     if restockQueue.remaining > 0 then return true end
 
@@ -1654,7 +1760,7 @@ end
 -- vendor's repair data can still be loading as the window opens); with
 -- lastTry it shows the question anyway.
 local function MaybeAskThrownRepair(lastTry)
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     if CLIENT ~= CLIENT_FOREVER then return end -- Thrown weapons only have durability there
     if not (db and db.thrownRepairEnabled) or thrownRepairAsked or not merchantOpen then return end
     if not SafeCall(CanMerchantRepair) then return end
@@ -1721,13 +1827,13 @@ end
 -- ---------------------------------------------------------------------
 
 local function ApplyPosition()
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     frame:ClearAllPoints()
     frame:SetPoint(unpack(db.point))
 end
 
 local function ApplyIconSize()
-    local size = AmmoSmartDB.iconSize or 36
+    local size = CurrentProfile.iconSize or 36
     frame:SetWidth(size)
     frame:SetHeight(size)
 
@@ -1742,7 +1848,7 @@ local function ApplyIconSize()
 end
 
 local function ApplyLockState()
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     -- Mouse stays enabled either way so right-click-for-options keeps
     -- working; only dragging is gated by the lock.
     frame:EnableMouse(true)
@@ -1758,18 +1864,18 @@ local function ApplyLockState()
         frame:SetScript("OnDragStop", function(self)
             self:StopMovingOrSizing()
             local p, _, rp, x, y = self:GetPoint()
-            AmmoSmartDB.point = { p, "UIParent", rp, x, y }
+            CurrentProfile.point = { p, "UIParent", rp, x, y }
         end)
     end
 end
 
 local function SetLocked(state)
-    AmmoSmartDB.locked = state
+    CurrentProfile.locked = state
     ApplyLockState()
 end
 
 function ApplyOnScreenIconVisibility()
-    local db = AmmoSmartDB
+    local db = CurrentProfile
     local show = db.showOnScreenIcon ~= false
     if show and db.onlyShowWhenLow and not ammoNeedsAttention and not optionsPanelOpen then
         show = false
@@ -1803,6 +1909,7 @@ local function MakeColorSwatch(parent, labelText, anchorFrame, anchorPoint, xOff
         SetSolidColor(tex, c.r, c.g, c.b, 1)
     end
     RefreshSwatch()
+    swatch.Refresh = RefreshSwatch -- called again when the profile changes
 
     swatch:SetScript("OnClick", function()
         local c = getColor()
@@ -1899,7 +2006,7 @@ for i = 1, ICONS_PER_PAGE do
 
     btn:SetScript("OnClick", function(self)
         if self.texturePath then
-            AmmoSmartDB.customIcon = self.texturePath
+            CurrentProfile.customIcon = self.texturePath
             UpdateAmmoDisplay()
             if iconPicker.RefreshPreview then
                 iconPicker.RefreshPreview()
@@ -2083,7 +2190,10 @@ brokerTab:Hide()
 local restockTab = CreateTabContentFrame()
 restockTab:Hide()
 
-local tabFrames = { generalTab, appearanceTab, brokerTab, restockTab }
+Profiles.tab = CreateTabContentFrame()
+Profiles.tab:Hide()
+
+local tabFrames = { generalTab, appearanceTab, brokerTab, restockTab, Profiles.tab }
 local tabButtons = {}
 
 local function SelectTab(index)
@@ -2099,8 +2209,8 @@ local function SelectTab(index)
 end
 
 local function BuildTabButtons()
-    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER, L.TAB_RESTOCK }
-    local baseWidths = { 80, 90, 110, 70 }
+    local labels = { L.TAB_GENERAL, L.TAB_APPEARANCE, L.TAB_BROKER, L.TAB_RESTOCK, L.TAB_PROFILES }
+    local baseWidths = { 70, 90, 110, 70, 70 }
     local prev
     for i, label in ipairs(labels) do
         local btn = CreateFrame("Button", nil, optionsPanel, "UIPanelButtonTemplate")
@@ -2159,7 +2269,7 @@ local function BuildGeneralTab()
     lowCheck:SetPoint("TOPLEFT", lockCheck, "BOTTOMLEFT", 0, -30)
     GetGlobal(lowCheck:GetName() .. "Text"):SetText(L.OPT_LOW_COLOR)
     lowCheck:SetScript("OnClick", function(self)
-        AmmoSmartDB.useLowAmmoColor = self:GetChecked() and true or false
+        CurrentProfile.useLowAmmoColor = self:GetChecked() and true or false
         UpdateAmmoDisplay()
     end)
 
@@ -2176,7 +2286,7 @@ local function BuildGeneralTab()
     sliderValueText:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, -6)
     slider:SetScript("OnValueChanged", function(self, value)
         value = math.floor(value + 0.5)
-        AmmoSmartDB.lowAmmoThreshold = value
+        CurrentProfile.lowAmmoThreshold = value
         sliderValueText:SetText(string.format(L.OPT_CURRENT, value))
         UpdateAmmoDisplay()
     end)
@@ -2200,7 +2310,7 @@ local function BuildGeneralTab()
         thrownValueText:SetPoint("TOPLEFT", thrownSlider, "BOTTOMLEFT", 0, -6)
         thrownSlider:SetScript("OnValueChanged", function(self, value)
             value = math.floor(value + 0.5)
-            AmmoSmartDB.lowThrownDurability = value
+            CurrentProfile.lowThrownDurability = value
             thrownValueText:SetText(string.format(L.OPT_CURRENT, value))
             UpdateAmmoDisplay()
         end)
@@ -2211,7 +2321,7 @@ local function BuildGeneralTab()
     onlyLowCheck:SetPoint("TOPLEFT", belowSliders, "BOTTOMLEFT", -4, -16)
     GetGlobal(onlyLowCheck:GetName() .. "Text"):SetText(L.OPT_ONLY_LOW)
     onlyLowCheck:SetScript("OnClick", function(self)
-        AmmoSmartDB.onlyShowWhenLow = self:GetChecked() and true or false
+        CurrentProfile.onlyShowWhenLow = self:GetChecked() and true or false
         ApplyOnScreenIconVisibility()
     end)
 
@@ -2222,7 +2332,7 @@ local function BuildGeneralTab()
     resetBtn:SetText(L.OPT_RESET)
     FitButtonWidth(resetBtn, 140, 210)
     resetBtn:SetScript("OnClick", function()
-        AmmoSmartDB.point = { "CENTER", "UIParent", "CENTER", 0, 150 }
+        CurrentProfile.point = { "CENTER", "UIParent", "CENTER", 0, 150 }
         ApplyPosition()
     end)
 
@@ -2233,14 +2343,14 @@ local function BuildGeneralTab()
     hint:SetText(L.OPT_TIP)
 
     generalTab.RefreshValues = function()
-        lockCheck:SetChecked(AmmoSmartDB.locked)
-        lowCheck:SetChecked(AmmoSmartDB.useLowAmmoColor)
-        onlyLowCheck:SetChecked(AmmoSmartDB.onlyShowWhenLow)
-        slider:SetValue(AmmoSmartDB.lowAmmoThreshold)
-        sliderValueText:SetText(string.format(L.OPT_CURRENT, AmmoSmartDB.lowAmmoThreshold))
+        lockCheck:SetChecked(CurrentProfile.locked)
+        lowCheck:SetChecked(CurrentProfile.useLowAmmoColor)
+        onlyLowCheck:SetChecked(CurrentProfile.onlyShowWhenLow)
+        slider:SetValue(CurrentProfile.lowAmmoThreshold)
+        sliderValueText:SetText(string.format(L.OPT_CURRENT, CurrentProfile.lowAmmoThreshold))
         if thrownSlider then
-            thrownSlider:SetValue(AmmoSmartDB.lowThrownDurability)
-            thrownValueText:SetText(string.format(L.OPT_CURRENT, AmmoSmartDB.lowThrownDurability))
+            thrownSlider:SetValue(CurrentProfile.lowThrownDurability)
+            thrownValueText:SetText(string.format(L.OPT_CURRENT, CurrentProfile.lowThrownDurability))
         end
     end
 end
@@ -2261,7 +2371,7 @@ local function BuildAppearanceTab()
     sizeValueText:SetPoint("TOPLEFT", sizeSlider, "BOTTOMLEFT", 0, -6)
     sizeSlider:SetScript("OnValueChanged", function(self, value)
         value = math.floor(value + 0.5)
-        AmmoSmartDB.iconSize = value
+        CurrentProfile.iconSize = value
         sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, value))
         ApplyIconSize()
     end)
@@ -2302,7 +2412,7 @@ local function BuildAppearanceTab()
     -- as the primary path here, with the others as fallback.
     local function ApplyCustomIcon(icon)
         if not icon then return end
-        AmmoSmartDB.customIcon = icon
+        CurrentProfile.customIcon = icon
         UpdateAmmoDisplay()
         previewTex:SetTexture(icon)
     end
@@ -2365,7 +2475,7 @@ local function BuildAppearanceTab()
     autoBtn:SetText(L.OPT_AUTO_ICON)
     FitButtonWidth(autoBtn, 160, 190)
     autoBtn:SetScript("OnClick", function()
-        AmmoSmartDB.customIcon = nil
+        CurrentProfile.customIcon = nil
         UpdateAmmoDisplay()
         previewTex:SetTexture(nil)
     end)
@@ -2379,30 +2489,32 @@ local function BuildAppearanceTab()
     -- Color swatches are anchored to the element above them, not to
     -- fixed absolute coordinates, so they can never overlap anything
     -- above no matter how tall its label/value text ends up being.
-    local normalLabel = MakeColorSwatch(appearanceTab, L.OPT_NORMAL_COLOR, hint, "BOTTOMLEFT", 0, -24,
-        function() return AmmoSmartDB.textColor end,
+    local normalLabel, normalSwatch = MakeColorSwatch(appearanceTab, L.OPT_NORMAL_COLOR, hint, "BOTTOMLEFT", 0, -24,
+        function() return CurrentProfile.textColor end,
         function(r, g, b)
-            AmmoSmartDB.textColor.r = r
-            AmmoSmartDB.textColor.g = g
-            AmmoSmartDB.textColor.b = b
+            CurrentProfile.textColor.r = r
+            CurrentProfile.textColor.g = g
+            CurrentProfile.textColor.b = b
         end)
 
-    local lowLabel = MakeColorSwatch(appearanceTab, L.OPT_LOW_AMMO_COLOR, normalLabel, "BOTTOMLEFT", 0, -20,
-        function() return AmmoSmartDB.lowAmmoColor end,
+    local lowLabel, lowSwatch = MakeColorSwatch(appearanceTab, L.OPT_LOW_AMMO_COLOR, normalLabel, "BOTTOMLEFT", 0, -20,
+        function() return CurrentProfile.lowAmmoColor end,
         function(r, g, b)
-            AmmoSmartDB.lowAmmoColor.r = r
-            AmmoSmartDB.lowAmmoColor.g = g
-            AmmoSmartDB.lowAmmoColor.b = b
+            CurrentProfile.lowAmmoColor.r = r
+            CurrentProfile.lowAmmoColor.g = g
+            CurrentProfile.lowAmmoColor.b = b
         end)
 
     iconPicker.RefreshPreview = function()
-        previewTex:SetTexture(AmmoSmartDB.customIcon)
+        previewTex:SetTexture(CurrentProfile.customIcon)
     end
 
     appearanceTab.RefreshValues = function()
-        sizeSlider:SetValue(AmmoSmartDB.iconSize)
-        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, AmmoSmartDB.iconSize))
-        previewTex:SetTexture(AmmoSmartDB.customIcon)
+        normalSwatch.Refresh()
+        lowSwatch.Refresh()
+        sizeSlider:SetValue(CurrentProfile.iconSize)
+        sizeValueText:SetText(string.format(L.OPT_CURRENT_PX, CurrentProfile.iconSize))
+        previewTex:SetTexture(CurrentProfile.customIcon)
     end
 end
 
@@ -2429,7 +2541,7 @@ local function BuildBrokerTab()
     onScreenCheck:SetPoint("TOPLEFT", minimapCheck, "BOTTOMLEFT", 0, -10)
     GetGlobal(onScreenCheck:GetName() .. "Text"):SetText(L.OPT_SHOW_ONSCREEN)
     onScreenCheck:SetScript("OnClick", function(self)
-        AmmoSmartDB.showOnScreenIcon = self:GetChecked() and true or false
+        CurrentProfile.showOnScreenIcon = self:GetChecked() and true or false
         ApplyOnScreenIconVisibility()
     end)
 
@@ -2454,7 +2566,7 @@ local function BuildBrokerTab()
     iconHint:SetText(L.OPT_BROKER_ICON_HINT)
 
     local function SetBrokerIconChoice(choice)
-        AmmoSmartDB.brokerIconSource = choice
+        CurrentProfile.brokerIconSource = choice
         ammoIconCheck:SetChecked(choice ~= "LOGO")
         logoCheck:SetChecked(choice == "LOGO")
         UpdateAmmoDisplay() -- refreshes the DataBroker icon
@@ -2470,9 +2582,9 @@ local function BuildBrokerTab()
 
     brokerTab.RefreshValues = function()
         minimapCheck:SetChecked(not AmmoSmartDB.minimap.hide)
-        onScreenCheck:SetChecked(AmmoSmartDB.showOnScreenIcon ~= false)
-        ammoIconCheck:SetChecked(AmmoSmartDB.brokerIconSource ~= "LOGO")
-        logoCheck:SetChecked(AmmoSmartDB.brokerIconSource == "LOGO")
+        onScreenCheck:SetChecked(CurrentProfile.showOnScreenIcon ~= false)
+        ammoIconCheck:SetChecked(CurrentProfile.brokerIconSource ~= "LOGO")
+        logoCheck:SetChecked(CurrentProfile.brokerIconSource == "LOGO")
     end
 end
 
@@ -2507,12 +2619,12 @@ local function BuildRestockTab()
 
     local function SaveAmount(self)
         local amount = RoundRestockAmount(self:GetText())
-        AmmoSmartDB.restockAmount = amount
+        CurrentProfile.restockAmount = amount
         self:SetText(tostring(amount))
     end
     amountBox:SetScript("OnEnterPressed", function(self) SaveAmount(self); self:ClearFocus() end)
     amountBox:SetScript("OnEscapePressed", function(self)
-        self:SetText(tostring(AmmoSmartDB.restockAmount)); self:ClearFocus()
+        self:SetText(tostring(CurrentProfile.restockAmount)); self:ClearFocus()
     end)
     amountBox:SetScript("OnEditFocusLost", SaveAmount)
 
@@ -2539,7 +2651,7 @@ local function BuildRestockTab()
     local silverBox = MakeCoinBox(goldCoin, 26, 2, "Interface\\MoneyFrame\\UI-SilverIcon")
 
     local function ShowLimit()
-        local limit = tonumber(AmmoSmartDB.restockLimit) or 0
+        local limit = tonumber(CurrentProfile.restockLimit) or 0
         goldBox:SetText(tostring(math.floor(limit / 10000)))
         silverBox:SetText(tostring(math.floor((limit % 10000) / 100)))
     end
@@ -2547,7 +2659,7 @@ local function BuildRestockTab()
         local gold = tonumber(goldBox:GetText()) or 0
         local silver = tonumber(silverBox:GetText()) or 0
         if silver > 99 then silver = 99 end
-        AmmoSmartDB.restockLimit = gold * 10000 + silver * 100
+        CurrentProfile.restockLimit = gold * 10000 + silver * 100
         ShowLimit()
     end
     for _, box in ipairs({ goldBox, silverBox }) do
@@ -2584,7 +2696,7 @@ local function BuildRestockTab()
         repairHint:SetText(L.OPT_REPAIR_THROWN_HINT)
 
         repairCheck:SetScript("OnClick", function(self)
-            AmmoSmartDB.thrownRepairEnabled = self:GetChecked() and true or false
+            CurrentProfile.thrownRepairEnabled = self:GetChecked() and true or false
         end)
     elseif THROWN_USES_STACK_COUNT then
         thrownCheck = CreateFrame("CheckButton", "AmmoSmartRestockThrownCheck", restockTab, "UICheckButtonTemplate")
@@ -2613,12 +2725,12 @@ local function BuildRestockTab()
             local stacks = math.floor(tonumber(self:GetText()) or 1)
             if stacks < 1 then stacks = 1 end
             if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
-            AmmoSmartDB.restockThrownStacks = stacks
+            CurrentProfile.restockThrownStacks = stacks
             self:SetText(tostring(stacks))
         end
         stacksBox:SetScript("OnEnterPressed", function(self) SaveStacks(self); self:ClearFocus() end)
         stacksBox:SetScript("OnEscapePressed", function(self)
-            self:SetText(tostring(AmmoSmartDB.restockThrownStacks)); self:ClearFocus()
+            self:SetText(tostring(CurrentProfile.restockThrownStacks)); self:ClearFocus()
         end)
         stacksBox:SetScript("OnEditFocusLost", SaveStacks)
     end
@@ -2630,13 +2742,13 @@ local function BuildRestockTab()
         box:SetAlpha(on and 1 or 0.4)
     end
     local function UpdateEnabledState()
-        local on = AmmoSmartDB.restockEnabled and true or false
-        local useAmount = on and not AmmoSmartDB.restockFillEmpty
+        local on = CurrentProfile.restockEnabled and true or false
+        local useAmount = on and not CurrentProfile.restockFillEmpty
         if on then fillCheck:Enable() else fillCheck:Disable() end
         fillCheck:SetAlpha(on and 1 or 0.5)
         SetBoxEnabled(amountBox, useAmount)
         amountLabel:SetAlpha(useAmount and 1 or 0.5)
-        local thrownOn = thrownCheck and AmmoSmartDB.restockThrownEnabled and true or false
+        local thrownOn = thrownCheck and CurrentProfile.restockThrownEnabled and true or false
         if stacksBox then
             SetBoxEnabled(stacksBox, thrownOn)
             stacksLabel:SetAlpha(thrownOn and 1 or 0.5)
@@ -2648,37 +2760,243 @@ local function BuildRestockTab()
     end
 
     enableCheck:SetScript("OnClick", function(self)
-        AmmoSmartDB.restockEnabled = self:GetChecked() and true or false
+        CurrentProfile.restockEnabled = self:GetChecked() and true or false
         UpdateEnabledState()
     end)
     fillCheck:SetScript("OnClick", function(self)
-        AmmoSmartDB.restockFillEmpty = self:GetChecked() and true or false
+        CurrentProfile.restockFillEmpty = self:GetChecked() and true or false
         UpdateEnabledState()
     end)
     if thrownCheck then
         thrownCheck:SetScript("OnClick", function(self)
-            AmmoSmartDB.restockThrownEnabled = self:GetChecked() and true or false
+            CurrentProfile.restockThrownEnabled = self:GetChecked() and true or false
             UpdateEnabledState()
         end)
     end
 
     restockTab.RefreshValues = function()
-        enableCheck:SetChecked(AmmoSmartDB.restockEnabled)
-        fillCheck:SetChecked(AmmoSmartDB.restockFillEmpty)
-        if repairCheck then repairCheck:SetChecked(AmmoSmartDB.thrownRepairEnabled) end
+        enableCheck:SetChecked(CurrentProfile.restockEnabled)
+        fillCheck:SetChecked(CurrentProfile.restockFillEmpty)
+        if repairCheck then repairCheck:SetChecked(CurrentProfile.thrownRepairEnabled) end
         if thrownCheck then
-            thrownCheck:SetChecked(AmmoSmartDB.restockThrownEnabled)
-            local stacks = math.floor(tonumber(AmmoSmartDB.restockThrownStacks) or 1)
+            thrownCheck:SetChecked(CurrentProfile.restockThrownEnabled)
+            local stacks = math.floor(tonumber(CurrentProfile.restockThrownStacks) or 1)
             if stacks < 1 then stacks = 1 end
             if stacks > RESTOCK_THROWN_MAX_STACKS then stacks = RESTOCK_THROWN_MAX_STACKS end
-            AmmoSmartDB.restockThrownStacks = stacks
+            CurrentProfile.restockThrownStacks = stacks
             stacksBox:SetText(tostring(stacks))
         end
-        AmmoSmartDB.restockAmount = RoundRestockAmount(AmmoSmartDB.restockAmount)
-        amountBox:SetText(tostring(AmmoSmartDB.restockAmount))
+        CurrentProfile.restockAmount = RoundRestockAmount(CurrentProfile.restockAmount)
+        amountBox:SetText(tostring(CurrentProfile.restockAmount))
         ShowLimit()
         UpdateEnabledState()
     end
+end
+
+-- ---- Profiles tab ----
+-- Choose, create, copy, reset and delete profiles (see Profiles above).
+
+-- Re-applies everything after the current profile changes.
+function Profiles.Apply()
+    ApplyPosition()
+    ApplyIconSize()
+    ApplyLockState()
+    ApplyOnScreenIconVisibility()
+    UpdateAmmoDisplay()
+    for _, tabFrame in ipairs(tabFrames) do
+        if tabFrame.RefreshValues then tabFrame.RefreshValues() end
+    end
+end
+
+-- Yes/No confirmation; onYes runs only on Yes.
+function Profiles.Confirm(text, onYes)
+    if not (StaticPopupDialogs and StaticPopup_Show) then return end
+    local key = "AMMOSMART_PROFILE_CONFIRM"
+    if not StaticPopupDialogs[key] then
+        StaticPopupDialogs[key] = {
+            text = "%s",
+            button1 = YES or "Yes",
+            button2 = NO or "No",
+            OnAccept = function(self, data) if data then data() end end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+    end
+    StaticPopup_Show(key, text, nil, onYes)
+end
+
+-- A dropdown listing getItems(); picking one calls onPick(name).
+function Profiles.MakeDropdown(globalName, parent, getItems, onPick, isChecked)
+    local dd = CreateFrame("Frame", globalName, parent, "UIDropDownMenuTemplate")
+    UIDropDownMenu_SetWidth(dd, 200)
+    UIDropDownMenu_Initialize(dd, function(self, level)
+        local items = getItems()
+        if #items == 0 then
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = L.OPT_PROFILE_NONE
+            info.disabled = true
+            info.notCheckable = true
+            UIDropDownMenu_AddButton(info, level)
+            return
+        end
+        for _, name in ipairs(items) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = name
+            if isChecked then
+                info.checked = isChecked(name)
+            else
+                info.notCheckable = true
+            end
+            info.func = function()
+                if CloseDropDownMenus then CloseDropDownMenus() end
+                onPick(name)
+            end
+            UIDropDownMenu_AddButton(info, level)
+        end
+    end)
+    return dd
+end
+
+function Profiles.BuildTab()
+    local tab = Profiles.tab
+    if not (UIDropDownMenu_Initialize and UIDropDownMenu_CreateInfo) then return end
+
+    local function OtherProfiles(includeDefault)
+        local list, current = {}, Profiles.GetCurrentName()
+        for _, name in ipairs(Profiles.GetNames()) do
+            if name ~= current and (includeDefault or name ~= Profiles.DEFAULT) then
+                list[#list + 1] = name
+            end
+        end
+        return list
+    end
+
+    local currentText = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    currentText:SetPoint("TOPLEFT", 20, -20)
+    currentText:SetWidth(380)
+    currentText:SetJustifyH("LEFT")
+
+    local hint = tab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", currentText, "BOTTOMLEFT", 0, -6)
+    hint:SetWidth(370)
+    hint:SetJustifyH("LEFT")
+    hint:SetText(L.OPT_PROFILE_HINT)
+
+    -- Use profile
+    local useLabel = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    useLabel:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -16)
+    useLabel:SetText(L.OPT_PROFILE_USE)
+    local useDropdown = Profiles.MakeDropdown("AmmoSmartProfileUseDropdown", tab,
+        function() return Profiles.GetNames() end,
+        function(name)
+            Profiles.Set(name)
+            Profiles.Apply()
+        end,
+        function(name) return name == Profiles.GetCurrentName() end)
+    useDropdown:SetPoint("TOPLEFT", useLabel, "BOTTOMLEFT", -16, -2)
+
+    -- New profile
+    local newLabel = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    newLabel:SetPoint("TOPLEFT", useLabel, "BOTTOMLEFT", 0, -42)
+    newLabel:SetText(L.OPT_PROFILE_NEW)
+
+    local newBox = CreateFrame("EditBox", nil, tab, "InputBoxTemplate")
+    newBox:SetWidth(180)
+    newBox:SetHeight(20)
+    newBox:SetPoint("TOPLEFT", newLabel, "BOTTOMLEFT", 6, -6)
+    newBox:SetAutoFocus(false)
+    newBox:SetMaxLetters(32)
+
+    local createBtn = CreateFrame("Button", nil, tab, "UIPanelButtonTemplate")
+    createBtn:SetWidth(80)
+    createBtn:SetHeight(22)
+    createBtn:SetPoint("LEFT", newBox, "RIGHT", 8, 0)
+    createBtn:SetText(L.OPT_PROFILE_CREATE)
+    FitButtonWidth(createBtn, 80, 160)
+
+    local function CreateProfile()
+        local name = (newBox:GetText() or ""):gsub("|", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        newBox:ClearFocus()
+        if name == "" then return end
+        if AmmoSmartDB.profiles[name] then
+            Chat(string.format(L.MSG_PROFILE_EXISTS, name))
+            return
+        end
+        AmmoSmartDB.profiles[name] = DeepCopy(CurrentProfile) -- starts from the current settings
+        newBox:SetText("")
+        Profiles.Set(name)
+        Profiles.Apply()
+    end
+    createBtn:SetScript("OnClick", CreateProfile)
+    newBox:SetScript("OnEnterPressed", CreateProfile)
+    newBox:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
+
+    local newHint = tab:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    newHint:SetPoint("TOPLEFT", newBox, "BOTTOMLEFT", -6, -4)
+    newHint:SetWidth(370)
+    newHint:SetJustifyH("LEFT")
+    newHint:SetText(L.OPT_PROFILE_NEW_HINT)
+
+    -- Copy settings from
+    local copyLabel = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    copyLabel:SetPoint("TOPLEFT", newHint, "BOTTOMLEFT", 0, -16)
+    copyLabel:SetText(L.OPT_PROFILE_COPY)
+    local copyDropdown = Profiles.MakeDropdown("AmmoSmartProfileCopyDropdown", tab,
+        function() return OtherProfiles(true) end,
+        function(name)
+            local current = Profiles.GetCurrentName()
+            Profiles.Confirm(string.format(L.POPUP_PROFILE_COPY, name, current), function()
+                local source = AmmoSmartDB.profiles[name]
+                if source then
+                    Profiles.ReplaceCurrent(source)
+                    Profiles.Apply()
+                end
+            end)
+        end)
+    copyDropdown:SetPoint("TOPLEFT", copyLabel, "BOTTOMLEFT", -16, -2)
+
+    -- Delete profile
+    local deleteLabel = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    deleteLabel:SetPoint("TOPLEFT", copyLabel, "BOTTOMLEFT", 0, -42)
+    deleteLabel:SetText(L.OPT_PROFILE_DELETE)
+    local deleteDropdown = Profiles.MakeDropdown("AmmoSmartProfileDeleteDropdown", tab,
+        function() return OtherProfiles(false) end,
+        function(name)
+            Profiles.Confirm(string.format(L.POPUP_PROFILE_DELETE, name), function()
+                AmmoSmartDB.profiles[name] = nil
+                -- Characters that used it get their own copy of Default
+                -- the next time they log in.
+                for character, used in pairs(AmmoSmartDB.profileKeys) do
+                    if used == name then AmmoSmartDB.profileKeys[character] = nil end
+                end
+                Profiles.Apply()
+            end)
+        end)
+    deleteDropdown:SetPoint("TOPLEFT", deleteLabel, "BOTTOMLEFT", -16, -2)
+
+    -- Reset current profile
+    local resetBtn = CreateFrame("Button", nil, tab, "UIPanelButtonTemplate")
+    resetBtn:SetWidth(140)
+    resetBtn:SetHeight(22)
+    resetBtn:SetPoint("TOPLEFT", deleteLabel, "BOTTOMLEFT", 0, -44)
+    resetBtn:SetText(L.OPT_PROFILE_RESET)
+    FitButtonWidth(resetBtn, 140, 260)
+    resetBtn:SetScript("OnClick", function()
+        Profiles.Confirm(string.format(L.POPUP_PROFILE_RESET, Profiles.GetCurrentName()), function()
+            Profiles.ReplaceCurrent(nil)
+            Profiles.Apply()
+        end)
+    end)
+
+    tab.RefreshValues = function()
+        currentText:SetText(string.format(L.OPT_PROFILE_CURRENT, "|cffffffff" .. Profiles.GetCurrentName() .. "|r"))
+        UIDropDownMenu_SetText(useDropdown, Profiles.GetCurrentName())
+        UIDropDownMenu_SetText(copyDropdown, L.OPT_PROFILE_CHOOSE)
+        UIDropDownMenu_SetText(deleteDropdown, L.OPT_PROFILE_CHOOSE)
+    end
+    tab.RefreshValues()
 end
 
 local function ToggleOptionsImpl()
@@ -3015,26 +3333,19 @@ frame:RegisterEvent("MERCHANT_CLOSED")
 
 frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
-        -- First load: start from the SimpleAmmoCount settings if available.
+        -- First load: start from the SimpleAmmoCount settings if available
+        -- (they become the Default profile).
         if AmmoSmartDB == nil and type(SimpleAmmoCountDB) == "table" then
             AmmoSmartDB = DeepCopy(SimpleAmmoCountDB)
             self.importedOldSettings = true
         end
-        if IsOldAddonLoaded() then
-            DisableOldAddon()
+        if OldAddon.IsLoaded() then
+            OldAddon.Disable()
             self.oldAddonRunning = true
         end
 
-        -- Older versions stored the minimap button position as "angle";
-        -- LibDBIcon uses "minimapPos" (same degrees), so carry it over.
-        if AmmoSmartDB and type(AmmoSmartDB.minimap) == "table" then
-            local mm = AmmoSmartDB.minimap
-            if mm.angle and mm.minimapPos == nil then
-                mm.minimapPos = mm.angle
-            end
-            mm.angle = nil
-        end
-        AmmoSmartDB = CopyDefaults(DEFAULTS, AmmoSmartDB)
+        AmmoSmartDB = Profiles.UpgradeRoot(AmmoSmartDB)
+        Profiles.LoadForCharacter()
         ApplyPosition()
         ApplyIconSize()
         ApplyLockState()
@@ -3045,6 +3356,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         BuildAppearanceTab()
         BuildBrokerTab()
         BuildRestockTab()
+        Profiles.BuildTab()
         SkinOptionsPanelAsWindow()
         SelectTab(1)
 
@@ -3055,7 +3367,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UpdateAmmoDisplay()
         -- Shown once, after login, so it isn't lost in the loading screen.
         if self.oldAddonRunning then
-            ShowOldAddonPopup(self.importedOldSettings)
+            OldAddon.ShowPopup(self.importedOldSettings)
             self.oldAddonRunning = nil
             self.importedOldSettings = nil
         end
