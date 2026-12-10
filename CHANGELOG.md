@@ -2,7 +2,7 @@
 
 ## Unreleased
 - The broker text now turns red when ammo is low or out, like the on-screen count, and is white otherwise.
-- When upgrading from SimpleAmmoCount, a popup now asks you to reload the UI (Reload / Cancel) instead of chat messages.
+- When upgrading from SimpleAmmoCount, a popup now tells you it has changed to AmmoSmart and asks you to reload the UI.
 
 ## 1.60.1n
 - AmmoSmart now imports your SimpleAmmoCount settings on its first load, then turns SimpleAmmoCount off.

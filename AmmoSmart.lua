@@ -166,8 +166,9 @@ local function DisableOldAddon()
 end
 
 -- Popup shown after login when SimpleAmmoCount was found and turned off:
--- says whether its settings were imported and asks to reload the UI.
--- Reload reloads now; Cancel (or Escape) just closes it.
+-- says the addon is now AmmoSmart (and that settings were imported, if
+-- they were) and asks to reload the UI. Reload is the only button, and
+-- Escape doesn't close it.
 local OLD_ADDON_POPUP = "AMMOSMART_OLD_ADDON_RELOAD"
 
 local function ShowOldAddonPopup(imported)
@@ -176,17 +177,16 @@ local function ShowOldAddonPopup(imported)
         StaticPopupDialogs[OLD_ADDON_POPUP] = {
             text = "%s",
             button1 = L.BUTTON_RELOAD,
-            button2 = CANCEL or "Cancel",
             OnAccept = function() ReloadUI() end,
             timeout = 0,
             whileDead = true,
-            hideOnEscape = true,
+            hideOnEscape = false,
             preferredIndex = 3,
         }
     end
-    local text = "AmmoSmart" .. "\n\n"
-    if imported then text = text .. L.POPUP_OLD_ADDON_IMPORTED .. "\n\n" end
-    text = text .. L.POPUP_OLD_ADDON_DISABLED
+    local text = L.POPUP_OLD_ADDON_CHANGED
+    if imported then text = text .. " " .. L.POPUP_OLD_ADDON_IMPORTED end
+    text = text .. "\n\n" .. L.POPUP_OLD_ADDON_RELOAD
     StaticPopup_Show(OLD_ADDON_POPUP, text)
 end
 
