@@ -552,6 +552,15 @@ local ApplyOnScreenIconVisibility
 local ammoNeedsAttention = false -- true when ammo is at/below the threshold or empty
 local optionsPanelOpen = false   -- icon stays visible while options are open so it can be positioned
 
+-- Broker text in the same color as the on-screen count: the text color
+-- normally, the low-ammo color when low or out (DataBroker displays
+-- support |cAARRGGBB color codes).
+local function ColorBrokerText(text, color)
+    color = color or { r = 1, g = 1, b = 1 }
+    local function hex(v) return math.floor(math.max(0, math.min(1, tonumber(v) or 1)) * 255 + 0.5) end
+    return string.format("|cff%02x%02x%02x%s|r", hex(color.r), hex(color.g), hex(color.b), tostring(text))
+end
+
 local function UpdateAmmoDisplay()
     local db = AmmoSmartDB
 
@@ -567,7 +576,7 @@ local function UpdateAmmoDisplay()
         icon:SetTexture(weaponTexture or DEFAULT_ICON)
 
         local durability = rangedSlot and SafeCall(GetInventoryItemDurability, rangedSlot)
-        local brokerText = L.BROKER_THROWN -- fallback when no durability reading is available
+        local brokerText = ColorBrokerText(L.BROKER_THROWN, db.textColor) -- fallback when no durability reading is available
         if type(durability) == "number" then
             durability = math.floor(durability + 0.5)
             local isOut = durability <= 0
@@ -576,12 +585,12 @@ local function UpdateAmmoDisplay()
             ammoNeedsAttention = isOut or durability <= threshold
 
             countText:SetText(tostring(durability))
-            brokerText = tostring(durability)
             local color = db.textColor
             if isLow or isOut then
                 color = db.lowAmmoColor
             end
             countText:SetTextColor(color.r, color.g, color.b, 1)
+            brokerText = ColorBrokerText(durability, color)
 
             if isOut then
                 statusText:SetText(L.STATUS_OUT)
@@ -698,7 +707,7 @@ local function UpdateAmmoDisplay()
     -- on the Broker / Minimap tab setting. The minimap button stays the logo.
     if brokerObj then
         SetBrokerIcon(GetBrokerIcon(displayTexture))
-        brokerObj.text = countStr
+        brokerObj.text = ColorBrokerText(countStr, color)
     end
 end
 

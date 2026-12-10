@@ -1,5 +1,8 @@
 # AmmoSmart Changelog
 
+## Unreleased
+- The broker text now turns red when ammo is low or out, like the on-screen count, and is white otherwise.
+
 ## 1.60.1n
 - AmmoSmart now imports your SimpleAmmoCount settings on its first load, then turns SimpleAmmoCount off.
 - Upgrading from SimpleAmmoCount: install AmmoSmart first and log in once before removing SimpleAmmoCount, or your settings won't carry over.
