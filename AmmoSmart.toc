@@ -14,7 +14,7 @@
 ## Author: Yellmourn
 ## Category: Smart Addons
 ## X-Category: Smart Addons
-## Version: 1.60.1l
+## Version: 1.60.1m
 ## IconTexture: Interface\AddOns\AmmoSmart\Icon
 ## SavedVariables: AmmoSmartDB
 
