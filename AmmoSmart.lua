@@ -165,6 +165,31 @@ local function DisableOldAddon()
     end
 end
 
+-- Popup shown after login when SimpleAmmoCount was found and turned off:
+-- says whether its settings were imported and asks to reload the UI.
+-- Reload reloads now; Cancel (or Escape) just closes it.
+local OLD_ADDON_POPUP = "AMMOSMART_OLD_ADDON_RELOAD"
+
+local function ShowOldAddonPopup(imported)
+    if not (StaticPopupDialogs and StaticPopup_Show) then return end
+    if not StaticPopupDialogs[OLD_ADDON_POPUP] then
+        StaticPopupDialogs[OLD_ADDON_POPUP] = {
+            text = "%s",
+            button1 = L.BUTTON_RELOAD,
+            button2 = CANCEL or "Cancel",
+            OnAccept = function() ReloadUI() end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+    end
+    local text = "AmmoSmart" .. "\n\n"
+    if imported then text = text .. L.POPUP_OLD_ADDON_IMPORTED .. "\n\n" end
+    text = text .. L.POPUP_OLD_ADDON_DISABLED
+    StaticPopup_Show(OLD_ADDON_POPUP, text)
+end
+
 local function CopyDefaults(src, dst)
     dst = dst or {}
     for k, v in pairs(src) do
@@ -3028,15 +3053,11 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UpdateAmmoDisplay()
     elseif event == "PLAYER_ENTERING_WORLD" then
         UpdateAmmoDisplay()
-        -- Shown once, after login, so the messages aren't lost in the
-        -- loading screen.
-        if self.importedOldSettings then
-            self.importedOldSettings = nil
-            Chat(L.MSG_IMPORTED_OLD_SETTINGS)
-        end
+        -- Shown once, after login, so it isn't lost in the loading screen.
         if self.oldAddonRunning then
+            ShowOldAddonPopup(self.importedOldSettings)
             self.oldAddonRunning = nil
-            Chat(L.MSG_OLD_ADDON_DISABLED)
+            self.importedOldSettings = nil
         end
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if arg1 == "player" then
