@@ -208,11 +208,15 @@ local function CurrentInstanceName()
     return name or "?"
 end
 
+-- Bosses flagged as such (dungeon/raid bosses, and open-world bosses like
+-- Azuregos or Kazzak) count anywhere. A skull-level ("??") enemy only
+-- counts inside a dungeon or raid; in the open world that's just any mob
+-- far above your level.
 function Costs.IsBossUnit(unit)
     if not SafeCall(UnitExists, unit) or SafeCall(UnitIsPlayer, unit) then return false end
     if UnitIsBossMob and SafeCall(UnitIsBossMob, unit) then return true end
     if SafeCall(UnitClassification, unit) == "worldboss" then return true end
-    return SafeCall(UnitLevel, unit) == -1
+    return Costs.InGroupInstance() and SafeCall(UnitLevel, unit) == -1
 end
 
 -- ---------------------------------------------------------------------

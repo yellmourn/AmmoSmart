@@ -1,8 +1,9 @@
 --------------------------------------------------------------------------
 -- AmmoSmart: Ammo/BossAmmo.lua
--- Boss ammo swaps: in dungeons and raids, targeting a boss out of combat
--- while other ammo is equipped asks whether to switch to your boss ammo;
--- after the fight it offers to switch back to your trash ammo.
+-- Boss ammo swaps: targeting a boss out of combat (in a dungeon or raid,
+-- or an open-world boss like Azuregos) while other ammo is equipped asks
+-- whether to switch to your boss ammo; after the fight it offers to switch
+-- back to your trash ammo.
 --------------------------------------------------------------------------
 local _, ns = ...
 if ns.dormant then return end -- not an ammo class (see Core/Init.lua)
@@ -25,6 +26,10 @@ local Costs = ns.Costs
 local BossAmmo = {}
 local SWAP_POPUP = "AMMOSMART_BOSS_AMMO"
 local askedFor = {} -- boss GUIDs already asked about (Yes or Not now)
+-- Set when boss ammo was equipped from the prompt; in the open world the
+-- switch-back offer only comes after that (so keeping good ammo equipped
+-- while questing doesn't bring it up after every fight).
+local swappedForBoss = false
 
 -- The ammo the display is tracking: the Ammo slot, or on the Classic
 -- clients an equipped Thrown weapon (they are stacks there).
@@ -66,6 +71,8 @@ end
 function BossAmmo.Equip(itemID)
     local entry = BossAmmo.FindInBags(itemID)
     if entry then EquipPickerEntry(entry) end -- refuses in combat or with a vendor/bank open
+    local db = ns.profile
+    swappedForBoss = (db and itemID == db.bossAmmoID) and true or false
 end
 
 local function ShowSwapPopup(text, itemID)
@@ -89,12 +96,13 @@ local function HideSwapPopup()
     if StaticPopup_Hide then SafeCall(StaticPopup_Hide, SWAP_POPUP) end
 end
 
--- Out of combat in a dungeon or raid: targeting a living, hostile boss
--- while other ammo is equipped asks once per boss.
+-- Out of combat: targeting a living, hostile boss (see Costs.IsBossUnit:
+-- dungeon/raid bosses and open-world bosses) while other ammo is
+-- equipped asks once per boss.
 function BossAmmo.OnTargetChanged()
     local db = ns.profile
     if not (db and db.bossAmmoPrompt and db.bossAmmoID) then return end
-    if SafeCall(InCombatLockdown) or not Costs.InGroupInstance() then return end
+    if SafeCall(InCombatLockdown) then return end
     if not Costs.IsBossUnit("target") or SafeCall(UnitIsDead, "target") then return end
     if not SafeCall(UnitCanAttack, "player", "target") then return end
     local guid = SafeCall(UnitGUID, "target") or "?"
@@ -111,15 +119,18 @@ function BossAmmo.OnCombatStart()
     HideSwapPopup()
 end
 
--- After a fight with boss ammo equipped (in a dungeon or raid), offer to
--- switch back to trash ammo.
+-- After a fight with boss ammo equipped, offer to switch back to trash
+-- ammo: always in a dungeon or raid; in the open world only after boss
+-- ammo was equipped from the boss prompt.
 function BossAmmo.OnCombatEnd()
     local db = ns.profile
     if not (db and db.bossAmmoPrompt and db.bossAmmoID and db.trashAmmoID) then return end
-    if db.trashAmmoID == db.bossAmmoID or not Costs.InGroupInstance() then return end
+    if db.trashAmmoID == db.bossAmmoID then return end
+    if not (Costs.InGroupInstance() or swappedForBoss) then return end
     if BossAmmo.GetEquippedAmmoID() ~= db.bossAmmoID or not FitsWeapon(db.trashAmmoID) then return end
     local entry = BossAmmo.FindInBags(db.trashAmmoID)
     if not entry then return end
+    swappedForBoss = false -- offered once; after that it's up to you
     ShowSwapPopup(string.format(L.POPUP_TRASH_AMMO, entry.name, Costs.FormatCount(entry.count)), entry.itemID)
 end
 
