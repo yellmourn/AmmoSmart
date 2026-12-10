@@ -26,33 +26,20 @@
 # Interface 20506 = Burning Crusade Classic Anniversary (2.5.6); install into
 # World of Warcraft/_anniversary_/Interface/AddOns/AmmoSmart.
 # The addon reads the client's interface number at load (GetBuildInfo) to
-# tell them apart - see DetectClient() in AmmoSmart.lua.
+# tell them apart - see DetectClient() in Core/Client.lua.
 #
 # Forever runs on the modern (Mainline) client API underneath a Classic
 # progression build, which is exactly the "mix of Modern and Classic"
-# behavior AmmoSmart.lua already detects and adapts to at runtime
+# behavior AmmoSmart already detects and adapts to at runtime
 # (ammo-slot lookup, item count API, color picker, backdrops, etc.).
 # The Interface number above only affects the addon-list version flag,
 # not that runtime detection.
 #
-# Libs/ below embeds LibStub, CallbackHandler-1.0, LibDataBroker-1.1 and
+# Libs/ (loaded first from embeds.xml) embeds LibStub, CallbackHandler-1.0, LibDataBroker-1.1 and
 # LibDBIcon-1.0, so the DataBroker data source and the standard minimap
 # button register even if no other addon provides those libraries, and
 # load order never matters (LibStub arbitrates duplicates). LibDBIcon is
 # what lets minimap-button managers like Leatrix Plus pick up the button.
 
-Libs\LibStub\LibStub.lua
-Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
-Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
-Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
-Locales\enUS.lua
-Locales\ptBR.lua
-Locales\esES.lua
-Locales\frFR.lua
-Locales\deDE.lua
-Locales\itIT.lua
-Locales\ruRU.lua
-Locales\zhCN.lua
-Locales\zhTW.lua
-Locales\koKR.lua
-AmmoSmart.lua
+# All files load from embeds.xml, in order.
+embeds.xml

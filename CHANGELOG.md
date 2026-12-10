@@ -4,6 +4,7 @@
 - The broker text now turns red when ammo is low or out, like the on-screen count, and is white otherwise.
 - When upgrading from SimpleAmmoCount, a popup now tells you it has changed to AmmoSmart and asks you to reload the UI.
 - Per-character profiles: each character now gets its own settings, starting as a copy of the Default profile. New Profiles tab to switch, create, copy, reset and delete profiles. The minimap button position is shared by all characters.
+- Reorganized the code into separate files (Core, Ammo, Display, Vendor, Options). No change in game.
 
 ## 1.60.1n
 - AmmoSmart now imports your SimpleAmmoCount settings on its first load, then turns SimpleAmmoCount off.

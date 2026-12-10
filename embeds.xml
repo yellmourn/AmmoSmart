@@ -1,0 +1,68 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
+..\FrameXML\UI.xsd">
+
+<!-- Everything AmmoSmart loads, in order. Order matters: each file can use
+     what the files above it shared through the addon namespace (ns). -->
+
+<!-- Libraries: LibStub first, then CallbackHandler, then everything that needs them. -->
+<Script file="Libs\LibStub\LibStub.lua"/>
+<Script file="Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua"/>
+<Script file="Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua"/>
+<Script file="Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua"/>
+
+<!-- Translations: English first (every key), then each language replaces what it has. -->
+<Script file="Locales\enUS.lua"/>
+<Script file="Locales\ptBR.lua"/>
+<Script file="Locales\esES.lua"/>
+<Script file="Locales\frFR.lua"/>
+<Script file="Locales\deDE.lua"/>
+<Script file="Locales\itIT.lua"/>
+<Script file="Locales\ruRU.lua"/>
+<Script file="Locales\zhCN.lua"/>
+<Script file="Locales\zhTW.lua"/>
+<Script file="Locales\koKR.lua"/>
+
+<!-- Shared setup: namespace, helpers, defaults and the class check -->
+<Script file="Core\Init.lua"/>
+
+<!-- Which game client this is (WoW: Forever, Classic Era, BC Classic) -->
+<Script file="Core\Client.lua"/>
+
+<!-- Settings: SimpleAmmoCount import, then per-character profiles -->
+<Script file="Core\Migration.lua"/>
+<Script file="Core\Profiles.lua"/>
+
+<!-- Ranged weapon detection and icons -->
+<Script file="Ammo\Weapon.lua"/>
+<Script file="Ammo\Icons.lua"/>
+
+<!-- DataBroker object and minimap button (the on-screen icon updates them) -->
+<Script file="Core\Launchers.lua"/>
+
+<!-- The on-screen ammo icon -->
+<Script file="Display\Icon.lua"/>
+
+<!-- Ammo picker (left-click the on-screen icon) -->
+<Script file="Ammo\Picker.lua"/>
+
+<!-- Vendors: auto-restock, then Thrown weapon repair (WoW: Forever) -->
+<Script file="Vendor\Restock.lua"/>
+<Script file="Vendor\ThrownRepair.lua"/>
+
+<!-- Options window: shared widgets, icon picker, the window, then one file per tab -->
+<Script file="Options\Widgets.lua"/>
+<Script file="Options\IconPicker.lua"/>
+<Script file="Options\Panel.lua"/>
+<Script file="Options\General.lua"/>
+<Script file="Options\Appearance.lua"/>
+<Script file="Options\Broker.lua"/>
+<Script file="Options\Restock.lua"/>
+<Script file="Options\Profiles.lua"/>
+
+<!-- Developer diagnostics (not reachable from any command at the moment) -->
+<Script file="Core\Diagnostics.lua"/>
+
+<!-- Slash commands and events last -->
+<Script file="Core\Events.lua"/>
+
+</Ui>
