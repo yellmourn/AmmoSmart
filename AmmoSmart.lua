@@ -128,6 +128,43 @@ local DEFAULTS = {
     thrownRepairEnabled = false,  -- WoW: Forever only
 }
 
+-- ---------------------------------------------------------------------
+-- Settings from SimpleAmmoCount (this addon's previous name)
+-- WoW only loads an addon's saved settings while that addon is installed
+-- and enabled. The .toc lists SimpleAmmoCount as an optional dependency,
+-- so when it is still installed it loads first and its settings
+-- (SimpleAmmoCountDB) are readable here. On AmmoSmart's first load (no
+-- AmmoSmart settings yet) they are copied into the new AmmoSmart profile.
+-- Whenever SimpleAmmoCount is found running alongside AmmoSmart it is
+-- turned off for later sessions on this realm, since running both would
+-- show two icons and buy ammo twice at vendors.
+-- ---------------------------------------------------------------------
+local OLD_ADDON_NAME = "SimpleAmmoCount"
+
+local function DeepCopy(value)
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for k, v in pairs(value) do copy[k] = DeepCopy(v) end
+    return copy
+end
+
+local function IsOldAddonLoaded()
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        return C_AddOns.IsAddOnLoaded(OLD_ADDON_NAME) and true or false
+    end
+    return IsAddOnLoaded and IsAddOnLoaded(OLD_ADDON_NAME) and true or false
+end
+
+-- Turns SimpleAmmoCount off for all characters on this realm (takes
+-- effect after /reload or the next login).
+local function DisableOldAddon()
+    if C_AddOns and C_AddOns.DisableAddOn then
+        pcall(C_AddOns.DisableAddOn, OLD_ADDON_NAME)
+    elseif DisableAddOn then
+        pcall(DisableAddOn, OLD_ADDON_NAME, true)
+    end
+end
+
 local function CopyDefaults(src, dst)
     dst = dst or {}
     for k, v in pairs(src) do
@@ -2944,6 +2981,16 @@ frame:RegisterEvent("MERCHANT_CLOSED")
 
 frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        -- First load: start from the SimpleAmmoCount settings if available.
+        if AmmoSmartDB == nil and type(SimpleAmmoCountDB) == "table" then
+            AmmoSmartDB = DeepCopy(SimpleAmmoCountDB)
+            self.importedOldSettings = true
+        end
+        if IsOldAddonLoaded() then
+            DisableOldAddon()
+            self.oldAddonRunning = true
+        end
+
         -- Older versions stored the minimap button position as "angle";
         -- LibDBIcon uses "minimapPos" (same degrees), so carry it over.
         if AmmoSmartDB and type(AmmoSmartDB.minimap) == "table" then
@@ -2972,6 +3019,16 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UpdateAmmoDisplay()
     elseif event == "PLAYER_ENTERING_WORLD" then
         UpdateAmmoDisplay()
+        -- Shown once, after login, so the messages aren't lost in the
+        -- loading screen.
+        if self.importedOldSettings then
+            self.importedOldSettings = nil
+            Chat(L.MSG_IMPORTED_OLD_SETTINGS)
+        end
+        if self.oldAddonRunning then
+            self.oldAddonRunning = nil
+            Chat(L.MSG_OLD_ADDON_DISABLED)
+        end
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if arg1 == "player" then
             UpdateAmmoDisplay()

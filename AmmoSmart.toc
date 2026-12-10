@@ -17,6 +17,7 @@
 ## Version: 1.60.1m
 ## IconTexture: Interface\AddOns\AmmoSmart\Icon
 ## SavedVariables: AmmoSmartDB
+## OptionalDeps: SimpleAmmoCount
 
 # Interface 16001 = WoW: Forever Beta (client version 1.60.1). Install
 # into World of Warcraft/_classic_beta_/Interface/AddOns/AmmoSmart.

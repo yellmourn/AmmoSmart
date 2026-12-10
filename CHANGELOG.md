@@ -1,5 +1,8 @@
 # AmmoSmart Changelog
 
+## Unreleased
+- On first load, AmmoSmart imports your SimpleAmmoCount settings if that addon is still installed, then turns SimpleAmmoCount off.
+
 ## 1.60.1m
 - Renamed the addon to AmmoSmart. The slash command is now /as (was /sac).
 - New AmmoSmart logo in the addon list, options window and minimap button.
